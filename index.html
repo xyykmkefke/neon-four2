@@ -154,6 +154,7 @@ function evaluate(src, target){
 var $=function(id){ return document.getElementById(id); };
 var stats=loadStats();
 var target=TARGETS[0];
+var roundSolved=false;
 
 function loadStats(){
   try{
@@ -176,6 +177,7 @@ function pickTarget(prev){
 }
 function newRound(){
   target=pickTarget(target);
+  roundSolved=false;
   $('expr').value='';
   $('hintbox').textContent='';
   $('result').className='result';
@@ -189,6 +191,11 @@ function submit(){
   var r=evaluate(raw,target);
   $('result').className='result '+(r.ok?'ok':'bad');
   if(r.ok){
+    if(roundSolved){
+      $('result').textContent='✓ 正确！'+raw+' = '+target+'　这题已经计过分了，点「换一题」继续。';
+      return;
+    }
+    roundSolved=true;
     stats.streak+=1; stats.solved+=1;
     if(stats.streak>stats.best) stats.best=stats.streak;
     saveStats(); render();
