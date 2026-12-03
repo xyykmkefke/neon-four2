@@ -102,6 +102,14 @@ ok('factorial rejects non-integer residue', (() => {
 })());
 ok('illegal astral char reported as codepoint', /U\+1F600/.test(evaluate('2+2+2+2\u{1F600}', 8).msg));
 ok('illegal NBSP reported as codepoint', /U\+00A0/.test(evaluate('2+2+2+2\u00A0', 8).msg));
+ok('0^0 is rejected', (() => {
+  const r = evaluate('(2-2)^(2-2)', 1);
+  return !r.ok && /没有实数结果/.test(r.msg);
+})());
+ok('0 to a negative zero exponent is rejected', !evaluate('(2-2)^(-(2-2))', 1).ok);
+ok('tokenizer errors win over the four-2 count', /不允许的字符/.test(evaluate('2+2x', 0).msg) && /小数点/.test(evaluate('2..2', 0).msg));
+ok('trailing decimal point is rejected', /小数点后面/.test(evaluate('2.+2+2+2', 8).msg) && /小数点后面/.test(evaluate('2222.', 8).msg));
+ok('non-finite target is rejected', evaluate('2+2+2+2', undefined).msg === '目标无效' && evaluate('2+2+2+2', NaN).msg === '目标无效');
 ok('nested parens within limit parse', (() => {
   const e = '('.repeat(120) + '2' + ')'.repeat(120) + '+2+2+2';
   return e.length <= 256 && evaluate(e, 8).ok;
@@ -119,6 +127,7 @@ ok('power chain depth limited directly', (() => {
   catch (e) { return /嵌套太深/.test(e.message); }
 })());
 ok('200 unary minuses with power still evaluate', evaluate('-'.repeat(200) + '2^2+2+2', 8).ok);
+ok('200 unary minuses inside parens still evaluate', evaluate('(' + '-'.repeat(200) + '2+2+2+2' + ')', 8).ok);
 ok('float-zero residue accepted for target 0', evaluate('2.2-2-.2', 0).ok);
 ok('exact zero still accepted', evaluate('2-2+2-2', 0).ok);
 ok('relative window inside', evaluate('2+2+2+2', 8.000000005).ok);
@@ -444,6 +453,16 @@ for (const [raw, want, label] of [
   let api;
   try { api = loadApp().api; } finally { Math.random = orig; }
   ok('first target can be 0', api.getTarget() === 0, String(api.getTarget()));
+}
+
+{
+  const orig = Math.random;
+  Math.random = () => 0.5;
+  let api;
+  try { api = loadApp().api; } finally { Math.random = orig; }
+  api.setTarget(8);
+  api.newRound();
+  ok('pickTarget advances without unbounded retry', api.getTarget() !== 8, String(api.getTarget()));
 }
 
 {
