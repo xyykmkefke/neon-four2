@@ -170,12 +170,12 @@ var roundSolved=false;
 function loadStats(){
   try{
     var s=JSON.parse(localStorage.getItem('neon-four2-stats')||'{}');
-    return {streak:statCount(s.streak),best:statCount(s.best),solved:statCount(s.solved)};
+    var streak=statCount(s.streak),best=statCount(s.best);
+    return {streak:streak,best:Math.max(best,streak),solved:statCount(s.solved)};
   }catch(e){ return {streak:0,best:0,solved:0}; }
 }
 function statCount(v){
-  var n=Number(v);
-  return Number.isFinite(n)&&n>0?Math.floor(n):0;
+  return typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=Number.MAX_SAFE_INTEGER?v:0;
 }
 function saveStats(){ try{ localStorage.setItem('neon-four2-stats',JSON.stringify(stats)); }catch(e){} }
 function render(){

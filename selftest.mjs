@@ -112,7 +112,7 @@ function loadApp(statsRaw) {
     return { submit: submit, newRound: newRound,
              getStats: function(){ return { streak: stats.streak, best: stats.best, solved: stats.solved }; },
              setTarget: function(t){ target = t; } };`)(document, localStorage);
-  return { api, els };
+  return { api, els, store };
 }
 
 {
@@ -165,10 +165,46 @@ for (const [raw, want, label] of [
   ['{"streak":1e400,"best":2,"solved":3}', { streak: 0, best: 2, solved: 3 }, 'Infinity streak clamped, valid kept'],
   ['not json', { streak: 0, best: 0, solved: 0 }, 'malformed stats fall back to zero'],
   ['{"streak":3,"best":5,"solved":2}', { streak: 3, best: 5, solved: 2 }, 'valid stats preserved'],
+  ['{"streak":"0x10","best":"1e3","solved":2.5}', { streak: 0, best: 0, solved: 0 }, 'non-number types rejected'],
+  ['{"streak":true,"best":[1],"solved":null}', { streak: 0, best: 0, solved: 0 }, 'boolean/array/null rejected'],
+  ['{"streak":5,"best":1,"solved":2}', { streak: 5, best: 5, solved: 2 }, 'best raised to streak'],
+  ['{"streak":1e308,"best":0,"solved":0}', { streak: 0, best: 0, solved: 0 }, 'unsafe huge value rejected'],
+  ['{"streak":9007199254740992,"best":0,"solved":0}', { streak: 0, best: 0, solved: 0 }, 'value above MAX_SAFE rejected'],
 ]) {
   const { api } = loadApp(raw);
   const s = api.getStats();
   ok(label, s.streak === want.streak && s.best === want.best && s.solved === want.solved, JSON.stringify(s));
+}
+
+{
+  const { api, els } = loadApp();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  api.newRound();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const s = api.getStats();
+  ok('best tracks the highest streak', s.streak === 2 && s.best === 2, JSON.stringify(s));
+  api.newRound();
+  api.setTarget(9);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const s2 = api.getStats();
+  ok('best survives a streak reset', s2.streak === 0 && s2.best === 2, JSON.stringify(s2));
+}
+
+{
+  const { api, els, store } = loadApp();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const raw = store['neon-four2-stats'];
+  const saved = raw ? JSON.parse(raw) : null;
+  ok('saveStats writes current stats', Boolean(saved) && saved.streak === 1 && saved.best === 1 && saved.solved === 1, raw);
+  const reloaded = loadApp(raw).api.getStats();
+  ok('persisted stats reload', reloaded.streak === 1 && reloaded.best === 1 && reloaded.solved === 1, JSON.stringify(reloaded));
 }
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
