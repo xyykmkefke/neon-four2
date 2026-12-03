@@ -111,7 +111,7 @@ function loadApp(statsRaw) {
   const els = {};
   for (const id of ids) els[id] = {
     value: '', textContent: '', className: '', focused: false, listeners: {},
-    addEventListener(type, fn) { this.listeners[type] = fn; },
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
     focus() { this.focused = true; },
   };
   const document = { getElementById(id) { if (!els[id]) throw new Error('unknown id: ' + id); return els[id]; } };
@@ -130,6 +130,8 @@ function loadApp(statsRaw) {
   return { api, els, store };
 }
 
+function emit(el, type, ev) { for (const fn of el.listeners[type] || []) fn(ev); }
+
 {
   const { api, els } = loadApp();
   api.newRound();
@@ -137,35 +139,56 @@ function loadApp(statsRaw) {
   ok('newRound clears input and result', els.expr.value === '' && els.result.className === 'result', JSON.stringify({ v: els.expr.value, c: els.result.className }));
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
-  els.go.listeners.click();
+  emit(els.go, 'click', {});
   ok('click submits and renders stats', els.streak.textContent === '1' && els.best.textContent === '1' && els.solved.textContent === '1', JSON.stringify({ s: els.streak.textContent, b: els.best.textContent, d: els.solved.textContent }));
   ok('correct result is announced', /正确/.test(els.result.textContent) && /ok/.test(els.result.className), els.result.textContent);
   api.newRound();
   api.setTarget(9);
   els.expr.value = '2+2+2+2';
-  els.expr.listeners.keydown({ key: 'Enter' });
+  emit(els.expr, 'keydown', { key: 'Enter' });
   ok('Enter submits and marks a wrong answer', els.streak.textContent === '0' && /bad/.test(els.result.className), JSON.stringify({ s: els.streak.textContent, c: els.result.className }));
-  els.hint.listeners.click();
+  emit(els.hint, 'click', {});
   ok('hint renders a solution', /可行解/.test(els.hintbox.textContent), els.hintbox.textContent);
 }
 
 {
   const { api, els } = loadApp();
   api.setTarget(8);
+  els.expr.value = ' '.repeat(249) + '2+2+2+2';
+  emit(els.go, 'click', {});
+  const base = api.getStats();
+  ok('submit accepts exactly 256 chars', base.streak === 1 && base.solved === 1, JSON.stringify(base));
+
+  api.newRound();
+  api.setTarget(9);
   els.expr.value = ' '.repeat(250) + '2+2+2+2';
   api.submit();
-  const s = api.getStats();
-  ok('submit rejects raw over-length before trim', s.streak === 0 && s.solved === 0 && /太长/.test(els.result.textContent), JSON.stringify(s));
+  const afterLong = api.getStats();
+  ok('over-length does not score or reset', afterLong.streak === 1 && afterLong.solved === 1 && /太长/.test(els.result.textContent), JSON.stringify(afterLong));
 
+  api.newRound();
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
-  els.expr.listeners.keydown({ key: 'Enter', isComposing: true });
-  ok('composing Enter does not submit', api.getStats().solved === 0, JSON.stringify(api.getStats()));
-  els.expr.listeners.keydown({ key: 'Enter', keyCode: 229 });
-  ok('keyCode 229 Enter does not submit', api.getStats().solved === 0, JSON.stringify(api.getStats()));
-  els.expr.listeners.keydown({ key: 'Enter' });
+  emit(els.expr, 'keydown', { key: 'a' });
+  ok('non-Enter key does not submit', api.getStats().solved === 1 && !/正确/.test(els.result.textContent), JSON.stringify(api.getStats()));
+  emit(els.expr, 'keydown', { key: 'Enter', isComposing: true });
+  ok('composing Enter does not submit', api.getStats().solved === 1, JSON.stringify(api.getStats()));
+  emit(els.expr, 'keydown', { key: 'Enter', keyCode: 229 });
+  ok('keyCode 229 Enter does not submit', api.getStats().solved === 1, JSON.stringify(api.getStats()));
+  emit(els.expr, 'keydown', { key: 'Enter' });
   const s2 = api.getStats();
-  ok('plain Enter submits', s2.solved === 1 && s2.streak === 1, JSON.stringify(s2));
+  ok('plain Enter submits', s2.solved === 2 && s2.streak === 2, JSON.stringify(s2));
+}
+
+{
+  const { api, els } = loadApp();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  let extra = 0;
+  els.expr.addEventListener('keydown', () => { extra++; });
+  emit(els.expr, 'keydown', { key: 'Enter' });
+  const s = api.getStats();
+  ok('multiple keydown listeners are preserved', extra === 1 && s.solved === 1, JSON.stringify({ extra, ...s }));
 }
 
 {
