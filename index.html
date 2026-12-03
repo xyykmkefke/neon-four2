@@ -96,7 +96,7 @@ function tokenize(src){
       if(raw.indexOf('2')===-1) throw new Error('小数点前后要有 2');
       if(raw.charAt(raw.length-1)==='.') throw new Error('小数点后面要有 2');
       var v=Number(raw);
-      out.push({k:'num',v:v}); i=j; continue;
+      out.push({k:'num',v:v,twos:(raw.match(/2/g)||[]).length}); i=j; continue;
     }
     if('+-*/^()!'.indexOf(c)!==-1){ out.push({k:c}); i+=c.length; continue; }
     throw new Error('不允许的字符：U+'+cp.toString(16).toUpperCase().padStart(4,'0'));
@@ -175,7 +175,8 @@ function evaluate(src, target){
   var tokens;
   try{ tokens=tokenize(src); }
   catch(e){ return {ok:false,msg:parseErrMsg(e)}; }
-  var twos=(src.match(/2/g)||[]).length;
+  var twos=0;
+  for(var ti=0;ti<tokens.length;ti++){ if(tokens[ti].k==='num') twos+=tokens[ti].twos; }
   if(twos!==TWOS_REQUIRED) return {ok:false,msg:'必须恰好用四个 2，当前用了 '+twos+' 个'};
   var v;
   try{ v=parseValue(tokens); }
@@ -273,6 +274,11 @@ $('expr').addEventListener('keydown',function(e){
   if(composing||e.isComposing||e.keyCode===229) return;
   submit();
 });
+if(typeof window!=='undefined'&&window.addEventListener){
+  window.addEventListener('storage',function(e){
+    if(e&&e.key==='neon-four2-stats'){ stats=loadStats(); render(); }
+  });
+}
 newRound();
 // --- APP END ---
 </script>

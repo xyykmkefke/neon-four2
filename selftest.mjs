@@ -147,6 +147,7 @@ ok('large value message not truncated', (() => {
   const r = evaluate('2^2^2^2', 111);
   return !r.ok && r.value === 65536 && r.msg.includes('65536');
 })());
+ok('decimal literals still count four 2s', evaluate('2.2+2-.2', 4).ok);
 ok('length limit allows exactly 256 chars', evaluate(' '.repeat(249) + '2+2+2+2', 8).ok);
 ok('length limit rejects 257 chars', (() => {
   const r = evaluate(' '.repeat(250) + '2+2+2+2', 8);
@@ -172,7 +173,7 @@ ok('sample two-2s rejected', !r2.ok && /四个 2/.test(r2.msg), JSON.stringify(r
 
 console.log('--- 5. state / DOM regression (stubbed) ---');
 // 用最小 DOM + localStorage 桩加载完整内联脚本，覆盖 submit/newRound/loadStats。
-function loadApp(statsRaw, failSave) {
+function loadApp(statsRaw, failSave, win) {
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
   const els = {};
   for (const id of ids) els[id] = {
@@ -190,11 +191,11 @@ function loadApp(statsRaw, failSave) {
   const body = core + '\n' + appBody;
   let api;
   try {
-    api = new Function('document', 'localStorage', body + `
+    api = new Function('document', 'localStorage', 'window', body + `
       return { submit: submit, newRound: newRound,
                getStats: function(){ return { streak: stats.streak, best: stats.best, solved: stats.solved }; },
                getTarget: function(){ return target; },
-               setTarget: function(t){ target = t; } };`)(document, localStorage);
+               setTarget: function(t){ target = t; } };`)(document, localStorage, win);
   } catch (e) {
     console.error('FAIL: app script failed to load: ' + e.message);
     process.exit(1);
@@ -477,6 +478,21 @@ for (const [raw, want, label] of [
   api.submit();
   api.newRound();
   ok('storage warning survives newRound', /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+}
+
+{
+  let handler = null;
+  const win = { addEventListener(type, fn) { if (type === 'storage') handler = fn; } };
+  const { els, store } = loadApp(undefined, false, win);
+  store['neon-four2-stats'] = '{"streak":4,"best":4,"solved":5}';
+  ok('storage listener is registered', typeof handler === 'function', typeof handler);
+  handler({ key: 'neon-four2-stats' });
+  ok('storage event reloads stats', els.streak.textContent === '4' && els.best.textContent === '4' && els.solved.textContent === '5', JSON.stringify({ s: els.streak.textContent, b: els.best.textContent, d: els.solved.textContent }));
+  store['neon-four2-stats'] = '{"streak":9,"best":9,"solved":9}';
+  handler({ key: 'other' });
+  ok('unrelated storage keys are ignored', els.streak.textContent === '4', els.streak.textContent);
+  handler({ key: 'neon-four2-stats' });
+  ok('matching storage key reloads again', els.streak.textContent === '9', els.streak.textContent);
 }
 
 {
