@@ -3,8 +3,14 @@
 // Run: node selftest.mjs    → exit 0 = all pass, exit 1 = failure
 import { readFileSync } from 'node:fs';
 
-const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-const readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8');
+let html, readme;
+try {
+  html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+  readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8');
+} catch (e) {
+  console.error('FAIL: cannot read index.html/README.md: ' + e.message);
+  process.exit(1);
+}
 const parts = html.split('// --- CORE START ---');
 if (parts.length !== 2) { console.error('FAIL: CORE START marker must appear once'); process.exit(1); }
 const coreParts = parts[1].split('// --- CORE END ---');
@@ -202,9 +208,12 @@ function emit(el, type, ev) { for (const fn of el.listeners[type] || []) fn(ev);
   const { api, els } = loadApp();
   els.expr.value = 'stale';
   els.result.textContent = 'stale';
+  els.hintbox.textContent = '旧提示';
+  els.expr.focused = false;
   api.newRound();
   ok('newRound renders target', els.target.textContent === String(api.getTarget()), els.target.textContent);
   ok('newRound clears input and result', els.expr.value === '' && els.result.className === 'result' && els.result.textContent !== 'stale', JSON.stringify({ v: els.expr.value, t: els.result.textContent }));
+  ok('newRound clears the hint', els.hintbox.textContent === '', els.hintbox.textContent);
   ok('newRound focuses the input', els.expr.focused === true, String(els.expr.focused));
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
@@ -224,8 +233,10 @@ function emit(el, type, ev) { for (const fn of el.listeners[type] || []) fn(ev);
   const before = api.getTarget();
   els.expr.value = 'stale';
   els.result.textContent = 'stale';
+  els.hintbox.textContent = '旧提示';
+  els.expr.focused = false;
   emit(els.next, 'click', {});
-  ok('next starts a fresh round', els.expr.value === '' && api.getTarget() !== before && els.result.textContent !== 'stale', JSON.stringify({ before, after: api.getTarget() }));
+  ok('next starts a fresh round', els.expr.value === '' && api.getTarget() !== before && els.result.textContent !== 'stale' && els.hintbox.textContent === '' && els.expr.focused === true, JSON.stringify({ before, after: api.getTarget() }));
 }
 
 {
@@ -490,10 +501,13 @@ console.log('--- 6. page safety & docs consistency ---');
   const listed = (readme.match(/目标数（([^）]+)）/) || [])[1];
   const listedTargets = listed ? listed.split('/').map((s) => Number(s.trim())) : [];
   ok('README target list matches TARGETS', listedTargets.length === TARGETS.length && listedTargets.every((t, i) => t === TARGETS[i]), JSON.stringify(listedTargets));
-  ok('page has no external resource references', !/\b(?:src|href|srcset)\s*=/i.test(html) && !/@import|url\(\s*['"]?(?:https?:|\/\/)/i.test(html));
-  ok('page has no eval/sink/network APIs', !/\beval\s*\(|\bFunction\s*\(|new Function\s*\(|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|setAttribute\s*\(\s*['"]on|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\s*\(|import\s*\(/.test(html));
+  ok('page has no external references or refresh', !/\b(?:src|href|srcset|poster|data|cite|ping|background|action|formaction|manifest|srcdoc)\s*=\s*["']?\s*(?:https?:)?\/\//i.test(html) && !/@import|http-equiv\s*=\s*["']?refresh/i.test(html) && !/url\(\s*['"]?(?:https?:|\/\/)/i.test(html));
+  ok('page has no eval/sink/network APIs', !/\beval\s*\(|\bFunction\s*\(|new Function\s*\(|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|setAttribute\s*\(\s*['"]on|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts)\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/.test(html));
   ok('result area wraps long text', /\.result\{[^}]*overflow-wrap\s*:\s*anywhere/.test(html));
-  ok('target and hint are live regions', /id="target"[^>]*aria-live="polite"/.test(html) && /id="hintbox"[^>]*aria-live="polite"/.test(html));
+  const live = (id) => new RegExp('id="' + id + '"[^>]*(?:role="status"[^>]*aria-live="polite"|aria-live="polite"[^>]*role="status")').test(html);
+  ok('target/hint/result are live status regions', live('target') && live('hintbox') && live('result'));
+  const allIds = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+  ok('element ids are unique', new Set(allIds).size === allIds.length, JSON.stringify(allIds));
 }
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);

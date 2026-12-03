@@ -46,7 +46,7 @@ node selftest.mjs     # 确定性自测：解表自洽、代数优先级、拒�
 ```
 
 自测脚本直接取 `index.html` 里的真实代码运行（解析器从 `CORE` 标记、应用脚本从 `APP` 标记截取，各要求恰好出现一次；状态逻辑用最小 DOM/localStorage 桩加载），
-因此测的就是线上逻辑本身；网页本体不使用 `eval`。自测还断言页面无外部资源引用、无 `eval`/`innerHTML`/网络 API、提示与目标为 `aria-live` 区域，并比对 README 目标列表与题库一致。
+因此测的就是线上逻辑本身；网页本体不使用 `eval`。自测还断言页面不发起网络请求（无外链、`meta refresh`、`fetch`/`Worker` 等）、提示与目标是 `role=status` 的 `aria-live` 区域、元素 id 唯一，并比对 README 目标列表与题库一致。
 
 ## 灵感来源 / Inspiration
 
