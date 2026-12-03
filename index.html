@@ -201,7 +201,9 @@ function newRound(){
   $('expr').focus();
 }
 function submit(){
-  var raw=$('expr').value.trim();
+  var raw=$('expr').value;
+  if(raw.length>256){ $('result').className='result bad'; $('result').textContent='表达式太长，最多 256 个字符'; return; }
+  raw=raw.trim();
   if(!raw){ $('result').className='result bad'; $('result').textContent='先写点什么吧。'; return; }
   var r=evaluate(raw,target);
   $('result').className='result '+(r.ok?'ok':'bad');
@@ -225,7 +227,7 @@ $('hint').addEventListener('click',function(){
   $('hintbox').textContent='一个可行解：'+SOLUTIONS[target]+'　（自己敲一遍才算过关）';
 });
 $('next').addEventListener('click',newRound);
-$('expr').addEventListener('keydown',function(e){ if(e.key==='Enter') submit(); });
+$('expr').addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229) submit(); });
 newRound();
 </script>
 </body>

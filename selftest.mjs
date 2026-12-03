@@ -152,6 +152,25 @@ function loadApp(statsRaw) {
 {
   const { api, els } = loadApp();
   api.setTarget(8);
+  els.expr.value = ' '.repeat(250) + '2+2+2+2';
+  api.submit();
+  const s = api.getStats();
+  ok('submit rejects raw over-length before trim', s.streak === 0 && s.solved === 0 && /太长/.test(els.result.textContent), JSON.stringify(s));
+
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  els.expr.listeners.keydown({ key: 'Enter', isComposing: true });
+  ok('composing Enter does not submit', api.getStats().solved === 0, JSON.stringify(api.getStats()));
+  els.expr.listeners.keydown({ key: 'Enter', keyCode: 229 });
+  ok('keyCode 229 Enter does not submit', api.getStats().solved === 0, JSON.stringify(api.getStats()));
+  els.expr.listeners.keydown({ key: 'Enter' });
+  const s2 = api.getStats();
+  ok('plain Enter submits', s2.solved === 1 && s2.streak === 1, JSON.stringify(s2));
+}
+
+{
+  const { api, els } = loadApp();
+  api.setTarget(8);
   els.expr.value = '2+2+2+2';
   api.submit();
   api.submit();
