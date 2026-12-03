@@ -195,6 +195,20 @@ function emit(el, type, ev) { for (const fn of el.listeners[type] || []) fn(ev);
   const { api, els } = loadApp();
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
+  emit(els.expr, 'compositionstart', {});
+  emit(els.expr, 'compositionend', {});
+  emit(els.expr, 'keydown', { key: 'Enter', isComposing: false, keyCode: 13 });
+  ok('compositionend-before-Enter does not submit', api.getStats().solved === 0, JSON.stringify(api.getStats()));
+  await new Promise((r) => setTimeout(r, 0));
+  emit(els.expr, 'keydown', { key: 'Unidentified', keyCode: 13 });
+  const s = api.getStats();
+  ok('Unidentified Enter submits after composition ends', s.solved === 1 && s.streak === 1, JSON.stringify(s));
+}
+
+{
+  const { api, els } = loadApp();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
   api.submit();
   api.submit();
   const once = api.getStats();

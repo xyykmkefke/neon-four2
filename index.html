@@ -227,7 +227,14 @@ $('hint').addEventListener('click',function(){
   $('hintbox').textContent='一个可行解：'+SOLUTIONS[target]+'　（自己敲一遍才算过关）';
 });
 $('next').addEventListener('click',newRound);
-$('expr').addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229) submit(); });
+var composing=false;
+$('expr').addEventListener('compositionstart',function(){ composing=true; });
+$('expr').addEventListener('compositionend',function(){ setTimeout(function(){ composing=false; },0); });
+$('expr').addEventListener('keydown',function(e){
+  if(e.key!=='Enter'&&!(e.key==='Unidentified'&&e.keyCode===13)) return;
+  if(composing||e.isComposing||e.keyCode===229) return;
+  submit();
+});
 newRound();
 </script>
 </body>
