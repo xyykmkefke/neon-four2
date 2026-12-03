@@ -163,6 +163,7 @@ function evaluate(src, target){
 }
 function fmtNum(v){ return String(Number(v.toPrecision(12))); }
 // --- CORE END ---
+// --- APP START ---
 
 var $=function(id){ return document.getElementById(id); };
 var stats=loadStats();
@@ -239,6 +240,7 @@ $('expr').addEventListener('keydown',function(e){
   submit();
 });
 newRound();
+// --- APP END ---
 </script>
 </body>
 </html>

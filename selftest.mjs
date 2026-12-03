@@ -6,9 +6,16 @@ import { readFileSync } from 'node:fs';
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8');
 const parts = html.split('// --- CORE START ---');
-if (parts.length < 2) { console.error('FAIL: CORE START marker missing'); process.exit(1); }
-const core = parts[1].split('// --- CORE END ---')[0];
-if (!core) { console.error('FAIL: CORE END marker missing'); process.exit(1); }
+if (parts.length !== 2) { console.error('FAIL: CORE START marker must appear once'); process.exit(1); }
+const coreParts = parts[1].split('// --- CORE END ---');
+if (coreParts.length !== 2 || !coreParts[0].trim()) { console.error('FAIL: CORE END marker must appear once after CORE START'); process.exit(1); }
+const core = coreParts[0];
+
+const appParts = html.split('// --- APP START ---');
+if (appParts.length !== 2) { console.error('FAIL: APP START marker must appear once'); process.exit(1); }
+const appRest = appParts[1].split('// --- APP END ---');
+if (appRest.length !== 2 || !appRest[0].trim()) { console.error('FAIL: APP END marker must appear once after APP START'); process.exit(1); }
+const appBody = appRest[0];
 
 const api = new Function(core + '\nreturn { evaluate, SOLUTIONS, TARGETS, tokenize, parseValue };')();
 const { evaluate, SOLUTIONS, TARGETS, parseValue, tokenize } = api;
@@ -20,6 +27,10 @@ function ok(name, cond, detail) {
 }
 function eq(name, actual, expected) {
   ok(name, Math.abs(actual - expected) < 1e-9, 'got ' + actual + ', want ' + expected);
+}
+function rejects(src, target, re) {
+  const r = evaluate(src, target);
+  return !r.ok && re.test(r.msg);
 }
 
 console.log('--- 1. solution table self-consistency (each must use exactly four 2s and hit its target) ---');
@@ -43,16 +54,16 @@ eq('2/.2/2+2 = 7', parseValue(tokenize('2/.2/2+2')), 7);
 eq('222/2 = 111', parseValue(tokenize('222/2')), 111);
 
 console.log('--- 3. rejection cases ---');
-ok('too few 2s rejected', !evaluate('2+2', 4).ok && /四个 2/.test(evaluate('2+2', 4).msg));
+ok('too few 2s rejected', rejects('2+2', 4, /四个 2/));
 ok('too many 2s rejected', !evaluate('2+2+2+2+2', 10).ok);
-ok('illegal character rejected', !evaluate('2+2+2+2x', 8).ok && /不允许的字符/.test(evaluate('2+2+2+2x', 8).msg));
+ok('illegal character rejected', rejects('2+2+2+2x', 8, /不允许的字符/));
 ok('incomplete expression rejected', (() => {
   const r = evaluate('2+2+2+2+', 8);
   return !r.ok && /不完整/.test(r.msg);
 })());
-ok('unbalanced parens rejected', !evaluate('(2+2+2+2', 8).ok && /右括号/.test(evaluate('(2+2+2+2', 8).msg));
-ok('division by zero rejected', !evaluate('2/(2-2)+2', 2).ok && /不能除以 0/.test(evaluate('2/(2-2)+2', 2).msg));
-ok('wrong value rejected with computed value', !evaluate('2+2+2+2', 9).ok && /算出来是 8/.test(evaluate('2+2+2+2', 9).msg));
+ok('unbalanced parens rejected', rejects('(2+2+2+2', 8, /右括号/));
+ok('division by zero rejected', rejects('2/(2-2)+2', 2, /不能除以 0/));
+ok('wrong value rejected with computed value', rejects('2+2+2+2', 9, /算出来是 8/));
 ok('factorial argument > 20 rejected', (() => {
   try { parseValue(tokenize('(22+22)!')); return false; }
   catch (e) { return /阶乘/.test(e.message); }
@@ -122,12 +133,18 @@ function loadApp(statsRaw) {
     getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
     setItem(k, v) { store[k] = String(v); },
   };
-  const body = html.split('<script>')[1].split('</script>')[0];
-  const api = new Function('document', 'localStorage', body + `
-    return { submit: submit, newRound: newRound,
-             getStats: function(){ return { streak: stats.streak, best: stats.best, solved: stats.solved }; },
-             getTarget: function(){ return target; },
-             setTarget: function(t){ target = t; } };`)(document, localStorage);
+  const body = core + '\n' + appBody;
+  let api;
+  try {
+    api = new Function('document', 'localStorage', body + `
+      return { submit: submit, newRound: newRound,
+               getStats: function(){ return { streak: stats.streak, best: stats.best, solved: stats.solved }; },
+               getTarget: function(){ return target; },
+               setTarget: function(t){ target = t; } };`)(document, localStorage);
+  } catch (e) {
+    console.error('FAIL: app script failed to load: ' + e.message);
+    process.exit(1);
+  }
   return { api, els, store };
 }
 
