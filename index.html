@@ -188,11 +188,10 @@ function loadStats(){
 function statCount(v){
   return typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER?v:0;
 }
-var saveWarned=false;
 function saveStats(){
   try{ localStorage.setItem('neon-four2-stats',JSON.stringify(stats)); return true; }
   catch(e){
-    if(!saveWarned){ saveWarned=true; $('hintbox').textContent='本地存储不可用，本局进度不会保存。'; }
+    $('hintbox').textContent='本地存储不可用，本局进度不会保存。';
     return false;
   }
 }
@@ -209,6 +208,7 @@ function pickTarget(prev){
   return t;
 }
 function newRound(){
+  composing=false;
   target=pickTarget(target);
   roundSolved=false;
   $('expr').value='';
@@ -221,7 +221,7 @@ function newRound(){
 function submit(){
   var raw=$('expr').value;
   if(raw.length>MAX_RAW_LEN){ $('result').className='result bad'; $('result').textContent='输入过长，最多 '+MAX_RAW_LEN+' 个字符'; return; }
-  raw=raw.trim();
+  raw=raw.replace(/^[ \t]+|[ \t]+$/g,'');
   if(raw.length>MAX_EXPR_LEN){ $('result').className='result bad'; $('result').textContent=tooLongMsg(); return; }
   if(!raw){ $('result').className='result bad'; $('result').textContent='先写点什么吧。'; return; }
   var r=evaluate(raw,target);

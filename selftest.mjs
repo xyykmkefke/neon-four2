@@ -381,6 +381,37 @@ for (const [raw, want, label] of [
 }
 
 {
+  const { api, els } = loadApp();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2\u00A0';
+  api.submit();
+  ok('submit does not trim NBSP into a valid expression', api.getStats().solved === 0 && /U\+00A0/.test(els.result.textContent), els.result.textContent);
+}
+
+{
+  const { api, els } = loadApp();
+  emit(els.expr, 'compositionstart', {});
+  api.newRound();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  emit(els.expr, 'keydown', { key: 'Enter' });
+  ok('newRound clears a stuck composition state', api.getStats().solved === 1, JSON.stringify(api.getStats()));
+}
+
+{
+  const { api, els } = loadApp(undefined, true);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const first = els.hintbox.textContent;
+  api.newRound();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  ok('storage warning reappears after a failed save', /不会保存/.test(first) && /不会保存/.test(els.hintbox.textContent), JSON.stringify([first, els.hintbox.textContent]));
+}
+
+{
   const orig = Math.random;
   const seq = [0, 0.5];
   Math.random = () => (seq.length ? seq.shift() : 0.5);
