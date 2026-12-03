@@ -149,8 +149,10 @@ function parseValue(tokens){
   return value;
 }
 
+var MAX_EXPR_LEN=256, MAX_RAW_LEN=4096;
+function tooLongMsg(){ return '表达式太长，最多 '+MAX_EXPR_LEN+' 个字符'; }
 function evaluate(src, target){
-  if(src.length>256) return {ok:false,msg:'表达式太长，最多 256 个字符'};
+  if(src.length>MAX_EXPR_LEN) return {ok:false,msg:tooLongMsg()};
   var twos=(src.match(/2/g)||[]).length;
   if(twos!==4) return {ok:false,msg:'必须恰好用四个 2，当前用了 '+twos+' 个'};
   var v;
@@ -202,8 +204,9 @@ function newRound(){
 }
 function submit(){
   var raw=$('expr').value;
-  if(raw.length>256){ $('result').className='result bad'; $('result').textContent='表达式太长，最多 256 个字符'; return; }
+  if(raw.length>MAX_RAW_LEN){ $('result').className='result bad'; $('result').textContent=tooLongMsg(); return; }
   raw=raw.trim();
+  if(raw.length>MAX_EXPR_LEN){ $('result').className='result bad'; $('result').textContent=tooLongMsg(); return; }
   if(!raw){ $('result').className='result bad'; $('result').textContent='先写点什么吧。'; return; }
   var r=evaluate(raw,target);
   $('result').className='result '+(r.ok?'ok':'bad');

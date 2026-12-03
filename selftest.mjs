@@ -163,21 +163,41 @@ function emit(el, type, ev) { for (const fn of el.listeners[type] || []) fn(ev);
   api.setTarget(9);
   els.expr.value = ' '.repeat(250) + '2+2+2+2';
   api.submit();
-  const afterLong = api.getStats();
-  ok('over-length does not score or reset', afterLong.streak === 1 && afterLong.solved === 1 && /太长/.test(els.result.textContent), JSON.stringify(afterLong));
+  const padded = api.getStats();
+  ok('padding is trimmed and counted as an attempt', padded.streak === 0 && padded.solved === 1 && /算出来是 8/.test(els.result.textContent), JSON.stringify(padded));
+
+  api.newRound();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  emit(els.expr, 'keydown', { key: 'Enter' });
+  const rebuilt = api.getStats();
+  api.newRound();
+  api.setTarget(9);
+  els.expr.value = ' '.repeat(5000) + '2+2+2+2';
+  api.submit();
+  const huge = api.getStats();
+  ok('raw over 4096 rejected and keeps streak', huge.streak === rebuilt.streak && huge.solved === rebuilt.solved && /太长/.test(els.result.textContent), JSON.stringify({ rebuilt, huge }));
+
+  const beforeLong = api.getStats();
+  api.newRound();
+  api.setTarget(9);
+  els.expr.value = '('.repeat(125) + '2' + ')'.repeat(125) + '+2+2+2';
+  api.submit();
+  const longTrimmed = api.getStats();
+  ok('trimmed over 256 rejected and keeps streak', longTrimmed.streak === beforeLong.streak && longTrimmed.solved === beforeLong.solved && /太长/.test(els.result.textContent), JSON.stringify(longTrimmed));
 
   api.newRound();
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
   emit(els.expr, 'keydown', { key: 'a' });
-  ok('non-Enter key does not submit', api.getStats().solved === 1 && !/正确/.test(els.result.textContent), JSON.stringify(api.getStats()));
+  ok('non-Enter key does not submit', api.getStats().solved === 2 && !/正确/.test(els.result.textContent), JSON.stringify(api.getStats()));
   emit(els.expr, 'keydown', { key: 'Enter', isComposing: true });
-  ok('composing Enter does not submit', api.getStats().solved === 1, JSON.stringify(api.getStats()));
+  ok('composing Enter does not submit', api.getStats().solved === 2, JSON.stringify(api.getStats()));
   emit(els.expr, 'keydown', { key: 'Enter', keyCode: 229 });
-  ok('keyCode 229 Enter does not submit', api.getStats().solved === 1, JSON.stringify(api.getStats()));
+  ok('keyCode 229 Enter does not submit', api.getStats().solved === 2, JSON.stringify(api.getStats()));
   emit(els.expr, 'keydown', { key: 'Enter' });
   const s2 = api.getStats();
-  ok('plain Enter submits', s2.solved === 2 && s2.streak === 2, JSON.stringify(s2));
+  ok('plain Enter submits', s2.solved === 3 && s2.streak === 2, JSON.stringify(s2));
 }
 
 {
