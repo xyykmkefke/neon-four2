@@ -30,7 +30,7 @@
 直接用浏览器打开 `index.html` 即可；或起一个本地静态服务：
 
 ```
-python -m http.server 8765
+python -m http.server 8765 --bind 127.0.0.1
 # 打开 http://127.0.0.1:8765/
 ```
 

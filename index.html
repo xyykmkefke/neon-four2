@@ -150,6 +150,7 @@ function parseValue(tokens){
 }
 
 function evaluate(src, target){
+  if(src.length>256) return {ok:false,msg:'表达式太长，最多 256 个字符'};
   var twos=(src.match(/2/g)||[]).length;
   if(twos!==4) return {ok:false,msg:'必须恰好用四个 2，当前用了 '+twos+' 个'};
   var v;

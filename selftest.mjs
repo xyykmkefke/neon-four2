@@ -53,13 +53,12 @@ ok('factorial argument > 20 rejected', (() => {
   try { parseValue(tokenize('(22+22)!')); return false; }
   catch (e) { return /阶乘/.test(e.message); }
 })());
-ok('deep nesting rejected deterministically', (() => {
-  const deep = '('.repeat(500) + '2' + ')'.repeat(500) + '+2+2+2';
-  const r = evaluate(deep, 8);
-  return !r.ok && /嵌套太深/.test(r.msg);
+ok('nested parens within limit parse', (() => {
+  const e = '('.repeat(120) + '2' + ')'.repeat(120) + '+2+2+2';
+  return e.length <= 256 && evaluate(e, 8).ok;
 })());
 ok('long unary chain rejected deterministically', (() => {
-  const r = evaluate('-'.repeat(500) + '2+2+2+2', 8);
+  const r = evaluate('-'.repeat(210) + '2+2+2+2', 8);
   return !r.ok && /嵌套太深/.test(r.msg);
 })());
 ok('float-zero residue accepted for target 0', evaluate('2.2-2-.2', 0).ok);
@@ -74,6 +73,15 @@ ok('small value message keeps magnitude', (() => {
 ok('large value message not truncated', (() => {
   const r = evaluate('2^2^2^2', 111);
   return !r.ok && r.value === 65536 && r.msg.includes('65536');
+})());
+ok('length limit allows exactly 256 chars', evaluate(' '.repeat(249) + '2+2+2+2', 8).ok);
+ok('length limit rejects 257 chars', (() => {
+  const r = evaluate(' '.repeat(250) + '2+2+2+2', 8);
+  return !r.ok && /太长/.test(r.msg);
+})());
+ok('length guard runs before tokenize/factorial', (() => {
+  const r = evaluate('2+2+2+2' + '!'.repeat(300), 8);
+  return !r.ok && /太长/.test(r.msg) && !/阶乘/.test(r.msg);
 })());
 
 console.log('--- 4. input/output samples ---');
