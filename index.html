@@ -113,7 +113,7 @@ function fact(n){
 }
 
 function parseValue(tokens){
-  var p=0, depth=0;
+  var p=0, depth=0, powDepth=0;
   function enter(){ if(++depth>200) throw new Error('表达式嵌套太深，简化一下再试'); }
   function eat(k){ if(tokens[p]&&tokens[p].k===k){ p++; return true; } return false; }
   function atom(){
@@ -127,9 +127,9 @@ function parseValue(tokens){
   function power(){
     var b=postfix();
     if(eat('^')){
-      enter();
+      if(++powDepth>200) throw new Error('表达式嵌套太深，简化一下再试');
       var r=Math.pow(b, unary());
-      depth--;
+      powDepth--;
       if(Number.isNaN(r)) throw new Error('这个表达式没有实数结果');
       if(!Number.isFinite(r)) throw new Error('结果不是有限数');
       if(r===0&&b!==0) throw new Error('结果太小，无法表示');
@@ -180,8 +180,9 @@ var roundSolved=false;
 function loadStats(){
   try{
     var s=JSON.parse(localStorage.getItem('neon-four2-stats')||'{}');
-    var streak=statCount(s.streak),best=Math.max(statCount(s.best),streak),solved=statCount(s.solved);
-    return {streak:streak,best:best,solved:Math.max(solved,best)};
+    var streak=statCount(s.streak),best=Math.max(statCount(s.best),streak);
+    var solved=Math.max(statCount(s.solved),streak);
+    return {streak:streak,best:Math.min(best,solved),solved:solved};
   }catch(e){ return {streak:0,best:0,solved:0}; }
 }
 function statCount(v){

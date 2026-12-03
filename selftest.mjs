@@ -81,6 +81,10 @@ ok('factorial snaps float-zero residue', (() => {
   const r = evaluate('(2.2-2-.2)!', 1);
   return r.ok && r.value === 1;
 })());
+ok('factorial rejects non-integer residue', (() => {
+  const r = evaluate('(2.2+2*2)!', 720);
+  return !r.ok && /阶乘/.test(r.msg);
+})());
 ok('illegal astral char reported as codepoint', /U\+1F600/.test(evaluate('2+2+2+2\u{1F600}', 8).msg));
 ok('illegal NBSP reported as codepoint', /U\+00A0/.test(evaluate('2+2+2+2\u00A0', 8).msg));
 ok('nested parens within limit parse', (() => {
@@ -99,6 +103,7 @@ ok('power chain depth limited directly', (() => {
   try { parseValue(tokenize('2^'.repeat(210) + '2')); return false; }
   catch (e) { return /嵌套太深/.test(e.message); }
 })());
+ok('200 unary minuses with power still evaluate', evaluate('-'.repeat(200) + '2^2+2+2', 8).ok);
 ok('float-zero residue accepted for target 0', evaluate('2.2-2-.2', 0).ok);
 ok('exact zero still accepted', evaluate('2-2+2-2', 0).ok);
 ok('relative window inside', evaluate('2+2+2+2', 8.000000005).ok);
@@ -315,6 +320,9 @@ for (const [raw, want, label] of [
   ['{"streak":"0x10","best":"1e3","solved":2.5}', { streak: 0, best: 0, solved: 0 }, 'non-number types rejected'],
   ['{"streak":true,"best":[1],"solved":null}', { streak: 0, best: 0, solved: 0 }, 'boolean/array/null rejected'],
   ['{"streak":5,"best":1,"solved":2}', { streak: 5, best: 5, solved: 5 }, 'best/solved raised to streak'],
+  ['{"streak":1,"best":5,"solved":2}', { streak: 1, best: 2, solved: 2 }, 'best clamped to solved'],
+  ['{"streak":0,"best":999,"solved":3}', { streak: 0, best: 3, solved: 3 }, 'corrupt best does not inflate solved'],
+  ['{"streak":9007199254740991,"best":0,"solved":0}', { streak: 0, best: 0, solved: 0 }, 'MAX_SAFE rejected'],
   ['{"streak":1e308,"best":0,"solved":0}', { streak: 0, best: 0, solved: 0 }, 'unsafe huge value rejected'],
   ['{"streak":9007199254740992,"best":0,"solved":0}', { streak: 0, best: 0, solved: 0 }, 'value above MAX_SAFE rejected'],
 ]) {
