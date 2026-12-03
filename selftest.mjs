@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+const readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8');
 const parts = html.split('// --- CORE START ---');
 if (parts.length < 2) { console.error('FAIL: CORE START marker missing'); process.exit(1); }
 const core = parts[1].split('// --- CORE END ---')[0];
@@ -325,6 +326,15 @@ for (const [raw, want, label] of [
   ok('saveStats persists a streak reset', Boolean(savedWrong) && savedWrong.streak === 0 && savedWrong.best === 1, rawWrong);
   const reloadedWrong = loadApp(rawWrong).api.getStats();
   ok('persisted reset reloads', reloadedWrong.streak === 0 && reloadedWrong.best === 1, JSON.stringify(reloadedWrong));
+}
+
+console.log('--- 6. page safety & docs consistency ---');
+{
+  const listed = (readme.match(/目标数（([^）]+)）/) || [])[1];
+  const listedTargets = listed ? listed.split('/').map((s) => Number(s.trim())) : [];
+  ok('README target list matches TARGETS', listedTargets.length === TARGETS.length && listedTargets.every((t, i) => t === TARGETS[i]), JSON.stringify(listedTargets));
+  ok('page has no external resource references', !/(?:src|href)\s*=\s*["']https?:/i.test(html) && !/url\(\s*["']?https?:/i.test(html));
+  ok('page has no eval/innerHTML sinks', !/\beval\s*\(|new Function\s*\(|innerHTML\s*=|insertAdjacentHTML|document\.write\s*\(/.test(html));
 }
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
