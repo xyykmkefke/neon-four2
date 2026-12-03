@@ -68,6 +68,17 @@ ok('factorial argument > 20 rejected', (() => {
   try { parseValue(tokenize('(22+22)!')); return false; }
   catch (e) { return /阶乘/.test(e.message); }
 })());
+ok('NaN reports no real result', (() => {
+  const r = evaluate('(.2-2)^.2/2', 0);
+  return !r.ok && r.msg === '这个表达式没有实数结果';
+})());
+ok('NaN cannot be laundered by ^0', !evaluate('((-2)^.2)^(2-2)', 1).ok);
+ok('factorial overflow reports non-finite', (() => {
+  const r = evaluate('(2^2^22)!', 1);
+  return !r.ok && !/阶乘/.test(r.msg) && /有限数/.test(r.msg);
+})());
+ok('illegal astral char reported as codepoint', /U\+1F600/.test(evaluate('2+2+2+2\u{1F600}', 8).msg));
+ok('illegal NBSP reported as codepoint', /U\+00A0/.test(evaluate('2+2+2+2\u00A0', 8).msg));
 ok('nested parens within limit parse', (() => {
   const e = '('.repeat(120) + '2' + ')'.repeat(120) + '+2+2+2';
   return e.length <= 256 && evaluate(e, 8).ok;
@@ -118,7 +129,7 @@ ok('sample two-2s rejected', !r2.ok && /四个 2/.test(r2.msg), JSON.stringify(r
 
 console.log('--- 5. state / DOM regression (stubbed) ---');
 // 用最小 DOM + localStorage 桩加载完整内联脚本，覆盖 submit/newRound/loadStats。
-function loadApp(statsRaw) {
+function loadApp(statsRaw, failSave) {
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
   const els = {};
   for (const id of ids) els[id] = {
@@ -131,7 +142,7 @@ function loadApp(statsRaw) {
   if (statsRaw !== undefined) store['neon-four2-stats'] = statsRaw;
   const localStorage = {
     getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
-    setItem(k, v) { store[k] = String(v); },
+    setItem(k, v) { if (failSave) throw new Error('denied'); store[k] = String(v); },
   };
   const body = core + '\n' + appBody;
   let api;
@@ -194,7 +205,7 @@ function emit(el, type, ev) { for (const fn of el.listeners[type] || []) fn(ev);
   els.expr.value = ' '.repeat(5000) + '2+2+2+2';
   api.submit();
   const huge = api.getStats();
-  ok('raw over 4096 rejected and keeps streak', huge.streak === rebuilt.streak && huge.solved === rebuilt.solved && /太长/.test(els.result.textContent), JSON.stringify({ rebuilt, huge }));
+  ok('raw over 4096 rejected and keeps streak', huge.streak === rebuilt.streak && huge.solved === rebuilt.solved && /输入过长/.test(els.result.textContent) && /4096/.test(els.result.textContent), JSON.stringify({ rebuilt, huge }));
 
   const beforeLong = api.getStats();
   api.newRound();
@@ -345,6 +356,14 @@ for (const [raw, want, label] of [
   ok('persisted reset reloads', reloadedWrong.streak === 0 && reloadedWrong.best === 1, JSON.stringify(reloadedWrong));
 }
 
+{
+  const { api, els } = loadApp(undefined, true);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  ok('storage failure is surfaced', api.getStats().solved === 1 && /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+}
+
 console.log('--- 6. page safety & docs consistency ---');
 {
   const listed = (readme.match(/目标数（([^）]+)）/) || [])[1];
@@ -352,6 +371,7 @@ console.log('--- 6. page safety & docs consistency ---');
   ok('README target list matches TARGETS', listedTargets.length === TARGETS.length && listedTargets.every((t, i) => t === TARGETS[i]), JSON.stringify(listedTargets));
   ok('page has no external resource references', !/(?:src|href)\s*=\s*["']https?:/i.test(html) && !/url\(\s*["']?https?:/i.test(html));
   ok('page has no eval/innerHTML sinks', !/\beval\s*\(|new Function\s*\(|innerHTML\s*=|insertAdjacentHTML|document\.write\s*\(/.test(html));
+  ok('result area wraps long text', /\.result\{[^}]*overflow-wrap\s*:\s*anywhere/.test(html));
 }
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);

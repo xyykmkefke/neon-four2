@@ -25,7 +25,7 @@ button.primary{border-color:var(--cyan);color:var(--cyan)}
 button.primary:hover{background:rgba(57,246,230,.1)}
 .allowed{margin:12px 0 0;color:var(--dim);font-size:12px;line-height:1.7}
 .allowed code{color:var(--amber);background:rgba(255,196,87,.08);padding:1px 5px;border-radius:4px}
-.result{margin:18px 0 0;min-height:44px;padding:12px 14px;border-radius:9px;border:1px solid var(--line);background:rgba(5,6,13,.7);font-size:14px;line-height:1.5;color:#c8d4f0}
+.result{margin:18px 0 0;min-height:44px;padding:12px 14px;border-radius:9px;border:1px solid var(--line);background:rgba(5,6,13,.7);font-size:14px;line-height:1.5;color:#c8d4f0;overflow-wrap:anywhere;word-break:break-word}
 .result.ok{border-color:rgba(57,246,230,.7);color:var(--cyan);box-shadow:0 0 18px rgba(57,246,230,.12)}
 .result.bad{border-color:rgba(255,79,216,.55);color:#ffa8e8}
 .hint{margin:10px 0 0;min-height:18px;color:var(--amber);font-size:13px}
@@ -84,8 +84,8 @@ var TARGETS = Object.keys(SOLUTIONS).map(Number);
 function tokenize(src){
   var out=[], i=0;
   while(i<src.length){
-    var c=src.charAt(i);
-    if(c===' '||c==='\t'){ i++; continue; }
+    var cp=src.codePointAt(i), c=String.fromCodePoint(cp);
+    if(c===' '||c==='\t'){ i+=c.length; continue; }
     if(c==='2'||c==='.'){
       var j=i, dots=0;
       while(j<src.length&&(src.charAt(j)==='2'||src.charAt(j)==='.')){
@@ -98,13 +98,14 @@ function tokenize(src){
       if(!Number.isFinite(v)) throw new Error('数字格式不合法');
       out.push({k:'num',v:v}); i=j; continue;
     }
-    if('+-*/^()!'.indexOf(c)!==-1){ out.push({k:c}); i++; continue; }
-    throw new Error('不允许的字符：'+c);
+    if('+-*/^()!'.indexOf(c)!==-1){ out.push({k:c}); i+=c.length; continue; }
+    throw new Error('不允许的字符：U+'+cp.toString(16).toUpperCase().padStart(4,'0'));
   }
   return out;
 }
 
 function fact(n){
+  if(!Number.isFinite(n)) throw new Error('结果太大，无法表示');
   if(!Number.isInteger(n)||n<0||n>20) throw new Error('阶乘只支持 0 到 20 的整数');
   var r=1; for(var k=2;k<=n;k++) r*=k; return r;
 }
@@ -125,6 +126,8 @@ function parseValue(tokens){
     var b=postfix();
     if(eat('^')){
       var r=Math.pow(b, unary());
+      if(Number.isNaN(r)) throw new Error('这个表达式没有实数结果');
+      if(!Number.isFinite(r)) throw new Error('结果不是有限数');
       if(r===0&&b!==0) throw new Error('结果太小，无法表示');
       return r;
     }
@@ -180,7 +183,14 @@ function loadStats(){
 function statCount(v){
   return typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=Number.MAX_SAFE_INTEGER?v:0;
 }
-function saveStats(){ try{ localStorage.setItem('neon-four2-stats',JSON.stringify(stats)); }catch(e){} }
+var saveWarned=false;
+function saveStats(){
+  try{ localStorage.setItem('neon-four2-stats',JSON.stringify(stats)); return true; }
+  catch(e){
+    if(!saveWarned){ saveWarned=true; $('hintbox').textContent='本地存储不可用，本局进度不会保存。'; }
+    return false;
+  }
+}
 function render(){
   $('target').textContent=String(target);
   $('streak').textContent=String(stats.streak);
@@ -205,7 +215,7 @@ function newRound(){
 }
 function submit(){
   var raw=$('expr').value;
-  if(raw.length>MAX_RAW_LEN){ $('result').className='result bad'; $('result').textContent=tooLongMsg(); return; }
+  if(raw.length>MAX_RAW_LEN){ $('result').className='result bad'; $('result').textContent='输入过长，最多 '+MAX_RAW_LEN+' 个字符'; return; }
   raw=raw.trim();
   if(raw.length>MAX_EXPR_LEN){ $('result').className='result bad'; $('result').textContent=tooLongMsg(); return; }
   if(!raw){ $('result').className='result bad'; $('result').textContent='先写点什么吧。'; return; }
