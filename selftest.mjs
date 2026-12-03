@@ -58,6 +58,12 @@ ok('deep nesting rejected with Chinese message', (() => {
   const r = evaluate(deep, 8);
   return !r.ok && /嵌套太深/.test(r.msg);
 })());
+ok('tiny non-zero rejected for target 0', !evaluate('2*.2^22', 0).ok);
+ok('exact zero still accepted', evaluate('2-2+2-2', 0).ok);
+ok('small value message keeps magnitude', (() => {
+  const r = evaluate('2/(2^22)', 0);
+  return !r.ok && /e-7/.test(r.msg) && !/算出来是 0，不是 0/.test(r.msg);
+})());
 
 console.log('--- 4. input/output samples ---');
 for (const s of ['2+2+2+2', '22/2-2', '2^2^2', '2/.2/2+2', '222/2']) {
@@ -110,6 +116,18 @@ function loadApp(statsRaw) {
   const afterRight = api.getStats();
   ok('wrong answer resets streak', afterWrong.streak === 0, JSON.stringify(afterWrong));
   ok('correct answer after a wrong one in a new round counts', afterRight.solved === 2 && afterRight.streak === 1, JSON.stringify(afterRight));
+}
+
+{
+  const { api, els } = loadApp();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2x';
+  api.submit();
+  const s = api.getStats();
+  ok('wrong answer after a solved round keeps streak', s.streak === 1 && s.solved === 1, JSON.stringify(s));
 }
 
 for (const [raw, want, label] of [

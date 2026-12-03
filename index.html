@@ -146,9 +146,10 @@ function evaluate(src, target){
   var v;
   try{ v=parseValue(tokenize(src)); }
   catch(e){ return {ok:false,msg:e instanceof RangeError?'表达式嵌套太深，简化一下括号再试':e.message}; }
-  if(Math.abs(v-target)>1e-9) return {ok:false,value:v,msg:'算出来是 '+(Math.round(v*1e6)/1e6)+'，不是 '+target};
+  if(Math.abs(v-target)>1e-9*Math.max(Math.abs(v),Math.abs(target))) return {ok:false,value:v,msg:'算出来是 '+fmtNum(v)+'，不是 '+target};
   return {ok:true,value:v,msg:'正确！'};
 }
+function fmtNum(v){ return String(Number(v.toPrecision(12))); }
 // --- CORE END ---
 
 var $=function(id){ return document.getElementById(id); };
@@ -205,7 +206,7 @@ function submit(){
     saveStats(); render();
     $('result').textContent='✓ 正确！'+raw+' = '+target+'　连胜 '+stats.streak+'　点「换一题」继续。';
   }else{
-    stats.streak=0; saveStats(); render();
+    if(!roundSolved){ stats.streak=0; saveStats(); render(); }
     $('result').textContent='✗ '+r.msg;
   }
 }
