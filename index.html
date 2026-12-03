@@ -110,18 +110,27 @@ function fact(n){
 }
 
 function parseValue(tokens){
-  var p=0;
+  var p=0, depth=0;
+  function enter(){ if(++depth>200) throw new Error('表达式嵌套太深，简化一下再试'); }
   function eat(k){ if(tokens[p]&&tokens[p].k===k){ p++; return true; } return false; }
   function atom(){
     var t=tokens[p];
     if(!t) throw new Error('表达式不完整');
     if(t.k==='num'){ p++; return t.v; }
-    if(t.k==='('){ p++; var v=add(); if(!eat(')')) throw new Error('缺少右括号'); return v; }
+    if(t.k==='('){ p++; enter(); var v=add(); depth--; if(!eat(')')) throw new Error('缺少右括号'); return v; }
     throw new Error('这里需要数字或左括号');
   }
   function postfix(){ var v=atom(); while(eat('!')) v=fact(v); return v; }
-  function power(){ var b=postfix(); if(eat('^')) return Math.pow(b, unary()); return b; }
-  function unary(){ if(eat('-')) return -unary(); return power(); }
+  function power(){
+    var b=postfix();
+    if(eat('^')){
+      var r=Math.pow(b, unary());
+      if(r===0&&b!==0) throw new Error('结果太小，无法表示');
+      return r;
+    }
+    return b;
+  }
+  function unary(){ if(eat('-')){ enter(); var v=-unary(); depth--; return v; } return power(); }
   function mul(){
     var v=unary();
     for(;;){
@@ -145,8 +154,8 @@ function evaluate(src, target){
   if(twos!==4) return {ok:false,msg:'必须恰好用四个 2，当前用了 '+twos+' 个'};
   var v;
   try{ v=parseValue(tokenize(src)); }
-  catch(e){ return {ok:false,msg:e instanceof RangeError?'表达式嵌套太深，简化一下括号再试':e.message}; }
-  if(Math.abs(v-target)>1e-9*Math.max(Math.abs(v),Math.abs(target))) return {ok:false,value:v,msg:'算出来是 '+fmtNum(v)+'，不是 '+target};
+  catch(e){ return {ok:false,msg:(e instanceof RangeError||/stack|recursion/i.test(String(e&&e.message)))?'表达式嵌套太深，简化一下再试':e.message}; }
+  if(Math.abs(v-target)>1e-9*Math.max(1,Math.abs(v),Math.abs(target))) return {ok:false,value:v,msg:'算出来是 '+fmtNum(v)+'，不是 '+target};
   return {ok:true,value:v,msg:'正确！'};
 }
 function fmtNum(v){ return String(Number(v.toPrecision(12))); }

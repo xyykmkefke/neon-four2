@@ -53,16 +53,27 @@ ok('factorial argument > 20 rejected', (() => {
   try { parseValue(tokenize('(22+22)!')); return false; }
   catch (e) { return /阶乘/.test(e.message); }
 })());
-ok('deep nesting rejected with Chinese message', (() => {
-  const deep = '('.repeat(8000) + '2' + ')'.repeat(8000) + '+2+2+2';
+ok('deep nesting rejected deterministically', (() => {
+  const deep = '('.repeat(500) + '2' + ')'.repeat(500) + '+2+2+2';
   const r = evaluate(deep, 8);
   return !r.ok && /嵌套太深/.test(r.msg);
 })());
-ok('tiny non-zero rejected for target 0', !evaluate('2*.2^22', 0).ok);
+ok('long unary chain rejected deterministically', (() => {
+  const r = evaluate('-'.repeat(500) + '2+2+2+2', 8);
+  return !r.ok && /嵌套太深/.test(r.msg);
+})());
+ok('float-zero residue accepted for target 0', evaluate('2.2-2-.2', 0).ok);
 ok('exact zero still accepted', evaluate('2-2+2-2', 0).ok);
+ok('relative window inside', evaluate('2+2+2+2', 8.000000005).ok);
+ok('relative window outside', !evaluate('2+2+2+2', 8.0000001).ok);
+ok('underflow not treated as zero', !evaluate('2^-2^22', 0).ok);
 ok('small value message keeps magnitude', (() => {
   const r = evaluate('2/(2^22)', 0);
-  return !r.ok && /e-7/.test(r.msg) && !/算出来是 0，不是 0/.test(r.msg);
+  return !r.ok && r.value === 2 / 2 ** 22 && r.msg === '算出来是 4.76837158203e-7，不是 0';
+})());
+ok('large value message not truncated', (() => {
+  const r = evaluate('2^2^2^2', 111);
+  return !r.ok && r.value === 65536 && r.msg.includes('65536');
 })());
 
 console.log('--- 4. input/output samples ---');
@@ -128,6 +139,17 @@ function loadApp(statsRaw) {
   api.submit();
   const s = api.getStats();
   ok('wrong answer after a solved round keeps streak', s.streak === 1 && s.solved === 1, JSON.stringify(s));
+
+  api.setTarget(8);
+  els.expr.value = '2+2+2-2';
+  api.submit();
+  const s2 = api.getStats();
+  ok('value-wrong after a solved round keeps streak', s2.streak === 1 && s2.solved === 1, JSON.stringify(s2));
+
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const s3 = api.getStats();
+  ok('re-correct after a solved round does not score again', s3.streak === 1 && s3.solved === 1, JSON.stringify(s3));
 }
 
 for (const [raw, want, label] of [
