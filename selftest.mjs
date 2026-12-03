@@ -45,7 +45,10 @@ console.log('--- 3. rejection cases ---');
 ok('too few 2s rejected', !evaluate('2+2', 4).ok && /四个 2/.test(evaluate('2+2', 4).msg));
 ok('too many 2s rejected', !evaluate('2+2+2+2+2', 10).ok);
 ok('illegal character rejected', !evaluate('2+2+2+2x', 8).ok && /不允许的字符/.test(evaluate('2+2+2+2x', 8).msg));
-ok('incomplete expression rejected', !evaluate('2+2+2+', 6).ok);
+ok('incomplete expression rejected', (() => {
+  const r = evaluate('2+2+2+2+', 8);
+  return !r.ok && /不完整/.test(r.msg);
+})());
 ok('unbalanced parens rejected', !evaluate('(2+2+2+2', 8).ok && /右括号/.test(evaluate('(2+2+2+2', 8).msg));
 ok('division by zero rejected', !evaluate('2/(2-2)+2', 2).ok && /不能除以 0/.test(evaluate('2/(2-2)+2', 2).msg));
 ok('wrong value rejected with computed value', !evaluate('2+2+2+2', 9).ok && /算出来是 8/.test(evaluate('2+2+2+2', 9).msg));
@@ -60,6 +63,10 @@ ok('nested parens within limit parse', (() => {
 ok('long unary chain rejected deterministically', (() => {
   const r = evaluate('-'.repeat(210) + '2+2+2+2', 8);
   return !r.ok && /嵌套太深/.test(r.msg);
+})());
+ok('paren depth limit enforced directly', (() => {
+  try { parseValue(tokenize('('.repeat(201) + '2' + ')'.repeat(201))); return false; }
+  catch (e) { return /嵌套太深/.test(e.message); }
 })());
 ok('float-zero residue accepted for target 0', evaluate('2.2-2-.2', 0).ok);
 ok('exact zero still accepted', evaluate('2-2+2-2', 0).ok);
@@ -79,28 +86,35 @@ ok('length limit rejects 257 chars', (() => {
   const r = evaluate(' '.repeat(250) + '2+2+2+2', 8);
   return !r.ok && /太长/.test(r.msg);
 })());
-ok('length guard runs before tokenize/factorial', (() => {
-  const r = evaluate('2+2+2+2' + '!'.repeat(300), 8);
-  return !r.ok && /太长/.test(r.msg) && !/阶乘/.test(r.msg);
+ok('length guard runs before tokenize', (() => {
+  const r = evaluate('2+2+2+2' + 'x'.repeat(300), 8);
+  return !r.ok && /太长/.test(r.msg) && !/不允许的字符/.test(r.msg);
 })());
 
 console.log('--- 4. input/output samples ---');
-for (const s of ['2+2+2+2', '22/2-2', '2^2^2', '2/.2/2+2', '222/2']) {
-  console.log(`  IN  ${s.padEnd(12)} OUT ${parseValue(tokenize(s))}`);
+for (const [s, want] of [['2+2+2+2', 8], ['22/2-2', 9], ['2^2^2', 16], ['2/.2/2+2', 7], ['222/2', 111]]) {
+  const got = parseValue(tokenize(s));
+  console.log(`  IN  ${s.padEnd(12)} OUT ${got}`);
+  eq(`sample ${s}`, got, want);
 }
-console.log('  IN  evaluate("2+2+2+2", 9)  OUT ' + JSON.stringify(evaluate('2+2+2+2', 9)));
-console.log('  IN  evaluate("2+2", 4)       OUT ' + JSON.stringify(evaluate('2+2', 4)));
+const r9 = evaluate('2+2+2+2', 9);
+console.log('  IN  evaluate("2+2+2+2", 9)  OUT ' + JSON.stringify(r9));
+ok('sample wrong value reports computed value', !r9.ok && r9.value === 8 && /算出来是 8/.test(r9.msg), JSON.stringify(r9));
+const r2 = evaluate('2+2', 4);
+console.log('  IN  evaluate("2+2", 4)       OUT ' + JSON.stringify(r2));
+ok('sample two-2s rejected', !r2.ok && /四个 2/.test(r2.msg), JSON.stringify(r2));
 
 console.log('--- 5. state / DOM regression (stubbed) ---');
 // 用最小 DOM + localStorage 桩加载完整内联脚本，覆盖 submit/newRound/loadStats。
 function loadApp(statsRaw) {
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
   const els = {};
-  const el = (id) => els[id] || (els[id] = {
+  for (const id of ids) els[id] = {
     value: '', textContent: '', className: '', focused: false, listeners: {},
     addEventListener(type, fn) { this.listeners[type] = fn; },
     focus() { this.focused = true; },
-  });
-  const document = { getElementById: el };
+  };
+  const document = { getElementById(id) { if (!els[id]) throw new Error('unknown id: ' + id); return els[id]; } };
   const store = {};
   if (statsRaw !== undefined) store['neon-four2-stats'] = statsRaw;
   const localStorage = {
@@ -111,8 +125,28 @@ function loadApp(statsRaw) {
   const api = new Function('document', 'localStorage', body + `
     return { submit: submit, newRound: newRound,
              getStats: function(){ return { streak: stats.streak, best: stats.best, solved: stats.solved }; },
+             getTarget: function(){ return target; },
              setTarget: function(t){ target = t; } };`)(document, localStorage);
   return { api, els, store };
+}
+
+{
+  const { api, els } = loadApp();
+  api.newRound();
+  ok('newRound renders target', els.target.textContent === String(api.getTarget()), els.target.textContent);
+  ok('newRound clears input and result', els.expr.value === '' && els.result.className === 'result', JSON.stringify({ v: els.expr.value, c: els.result.className }));
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  els.go.listeners.click();
+  ok('click submits and renders stats', els.streak.textContent === '1' && els.best.textContent === '1' && els.solved.textContent === '1', JSON.stringify({ s: els.streak.textContent, b: els.best.textContent, d: els.solved.textContent }));
+  ok('correct result is announced', /正确/.test(els.result.textContent) && /ok/.test(els.result.className), els.result.textContent);
+  api.newRound();
+  api.setTarget(9);
+  els.expr.value = '2+2+2+2';
+  els.expr.listeners.keydown({ key: 'Enter' });
+  ok('Enter submits and marks a wrong answer', els.streak.textContent === '0' && /bad/.test(els.result.className), JSON.stringify({ s: els.streak.textContent, c: els.result.className }));
+  els.hint.listeners.click();
+  ok('hint renders a solution', /可行解/.test(els.hintbox.textContent), els.hintbox.textContent);
 }
 
 {
@@ -205,6 +239,16 @@ for (const [raw, want, label] of [
   ok('saveStats writes current stats', Boolean(saved) && saved.streak === 1 && saved.best === 1 && saved.solved === 1, raw);
   const reloaded = loadApp(raw).api.getStats();
   ok('persisted stats reload', reloaded.streak === 1 && reloaded.best === 1 && reloaded.solved === 1, JSON.stringify(reloaded));
+
+  api.newRound();
+  api.setTarget(9);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const rawWrong = store['neon-four2-stats'];
+  const savedWrong = rawWrong ? JSON.parse(rawWrong) : null;
+  ok('saveStats persists a streak reset', Boolean(savedWrong) && savedWrong.streak === 0 && savedWrong.best === 1, rawWrong);
+  const reloadedWrong = loadApp(rawWrong).api.getStats();
+  ok('persisted reset reloads', reloadedWrong.streak === 0 && reloadedWrong.best === 1, JSON.stringify(reloadedWrong));
 }
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
