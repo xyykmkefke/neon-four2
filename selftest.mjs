@@ -185,7 +185,7 @@ function loadApp(statsRaw, failSave) {
   if (statsRaw !== undefined) store['neon-four2-stats'] = statsRaw;
   const localStorage = {
     getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
-    setItem(k, v) { if (failSave) throw new Error('denied'); store[k] = String(v); },
+    setItem(k, v) { if (typeof failSave === 'function' ? failSave() : failSave) throw new Error('denied'); store[k] = String(v); },
   };
   const body = core + '\n' + appBody;
   let api;
@@ -455,6 +455,37 @@ for (const [raw, want, label] of [
   els.expr.value = '2+2+2+2';
   api.submit();
   ok('storage warning reappears after a failed save', /不会保存/.test(first) && /不会保存/.test(els.hintbox.textContent), JSON.stringify([first, els.hintbox.textContent]));
+}
+
+{
+  let calls = 0;
+  const failOnce = () => calls++ === 0;
+  const { api, els, store } = loadApp(undefined, failOnce);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const firstRaw = store['neon-four2-stats'];
+  api.submit();
+  const saved = store['neon-four2-stats'] ? JSON.parse(store['neon-four2-stats']) : null;
+  ok('resubmit retries a failed save', firstRaw === undefined && Boolean(saved) && saved.solved === 1 && saved.streak === 1 && els.hintbox.textContent === '', JSON.stringify({ firstRaw, saved }));
+}
+
+{
+  const { api, els } = loadApp(undefined, true);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  api.newRound();
+  ok('storage warning survives newRound', /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+}
+
+{
+  const { api, els } = loadApp();
+  api.setTarget(8);
+  els.target.textContent = 'sentinel';
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  ok('submit does not rewrite the target', els.target.textContent === 'sentinel' && els.solved.textContent === '1', JSON.stringify({ t: els.target.textContent, s: els.solved.textContent }));
 }
 
 {

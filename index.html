@@ -96,7 +96,6 @@ function tokenize(src){
       if(raw.indexOf('2')===-1) throw new Error('小数点前后要有 2');
       if(raw.charAt(raw.length-1)==='.') throw new Error('小数点后面要有 2');
       var v=Number(raw);
-      if(!Number.isFinite(v)) throw new Error('数字格式不合法');
       out.push({k:'num',v:v}); i=j; continue;
     }
     if('+-*/^()!'.indexOf(c)!==-1){ out.push({k:c}); i+=c.length; continue; }
@@ -108,8 +107,8 @@ function tokenize(src){
 function fact(n){
   if(!Number.isFinite(n)) throw new Error('结果太大，无法表示');
   var m=Math.round(n);
-  if(Math.abs(n-m)>1e-9*Math.max(1,Math.abs(n))) throw new Error('阶乘只支持 0 到 20 的整数');
-  if(m<0||m>20) throw new Error('阶乘只支持 0 到 20 的整数');
+  if(Math.abs(n-m)>1e-9*Math.max(1,Math.abs(n))) throw new Error('阶乘只支持 0 到 '+MAX_FACTORIAL+' 的整数');
+  if(m<0||m>MAX_FACTORIAL) throw new Error('阶乘只支持 0 到 '+MAX_FACTORIAL+' 的整数');
   var r=1; for(var k=2;k<=m;k++) r*=k; return r;
 }
 
@@ -122,7 +121,7 @@ function parseValue(tokens){
     if(t.k==='num'){ p++; return t.v; }
     if(t.k==='('){
       p++;
-      if(++parenDepth>200) throw new Error('表达式嵌套太深，简化一下再试');
+      if(++parenDepth>MAX_DEPTH) throw new Error('表达式嵌套太深，简化一下再试');
       var v=add(); parenDepth--;
       if(!eat(')')) throw new Error('缺少右括号');
       return v;
@@ -133,7 +132,7 @@ function parseValue(tokens){
   function power(){
     var b=postfix();
     if(eat('^')){
-      if(++powDepth>200) throw new Error('表达式嵌套太深，简化一下再试');
+      if(++powDepth>MAX_DEPTH) throw new Error('表达式嵌套太深，简化一下再试');
       var e=unary();
       powDepth--;
       if(b===0&&e===0) throw new Error('这个表达式没有实数结果');
@@ -146,7 +145,7 @@ function parseValue(tokens){
     return b;
   }
   function unary(){
-    if(eat('-')){ if(++unaryDepth>200) throw new Error('表达式嵌套太深，简化一下再试'); var v=-unary(); unaryDepth--; return v; }
+    if(eat('-')){ if(++unaryDepth>MAX_DEPTH) throw new Error('表达式嵌套太深，简化一下再试'); var v=-unary(); unaryDepth--; return v; }
     return power();
   }
   function mul(){
@@ -167,7 +166,7 @@ function parseValue(tokens){
   return value;
 }
 
-var MAX_EXPR_LEN=256, MAX_RAW_LEN=4096;
+var MAX_EXPR_LEN=256, MAX_RAW_LEN=4096, TWOS_REQUIRED=4, MAX_DEPTH=200, MAX_FACTORIAL=20;
 function tooLongMsg(){ return '表达式太长，最多 '+MAX_EXPR_LEN+' 个字符'; }
 function parseErrMsg(e){ return (e instanceof RangeError||/stack|recursion/i.test(String(e&&e.message)))?'表达式嵌套太深，简化一下再试':e.message; }
 function evaluate(src, target){
@@ -177,7 +176,7 @@ function evaluate(src, target){
   try{ tokens=tokenize(src); }
   catch(e){ return {ok:false,msg:parseErrMsg(e)}; }
   var twos=(src.match(/2/g)||[]).length;
-  if(twos!==4) return {ok:false,msg:'必须恰好用四个 2，当前用了 '+twos+' 个'};
+  if(twos!==TWOS_REQUIRED) return {ok:false,msg:'必须恰好用四个 2，当前用了 '+twos+' 个'};
   var v;
   try{ v=parseValue(tokens); }
   catch(e){ return {ok:false,msg:parseErrMsg(e)}; }
@@ -204,19 +203,22 @@ function loadStats(){
 function statCount(v){
   return typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER?v:0;
 }
+var STORAGE_WARN='本地存储不可用，本局进度不会保存。';
 function saveStats(){
-  try{ localStorage.setItem('neon-four2-stats',JSON.stringify(stats)); return true; }
-  catch(e){
-    $('hintbox').textContent='本地存储不可用，本局进度不会保存。';
-    return false;
+  try{
+    localStorage.setItem('neon-four2-stats',JSON.stringify(stats));
+    if($('hintbox').textContent===STORAGE_WARN) $('hintbox').textContent='';
+    return true;
   }
+  catch(e){ $('hintbox').textContent=STORAGE_WARN; return false; }
 }
-function render(){
-  $('target').textContent=String(target);
+function renderTarget(){ $('target').textContent=String(target); }
+function renderStats(){
   $('streak').textContent=String(stats.streak);
   $('best').textContent=String(stats.best);
   $('solved').textContent=String(stats.solved);
 }
+function render(){ renderTarget(); renderStats(); }
 function pickTarget(prev){
   var idx=Math.floor(Math.random()*TARGETS.length);
   if(TARGETS.length>1&&TARGETS[idx]===prev) idx=(idx+1)%TARGETS.length;
@@ -227,7 +229,7 @@ function newRound(){
   target=pickTarget(target);
   roundSolved=false;
   $('expr').value='';
-  $('hintbox').textContent='';
+  if($('hintbox').textContent!==STORAGE_WARN) $('hintbox').textContent='';
   $('result').className='result';
   $('result').textContent='输入表达式，按 Enter 或点「检验」。';
   render();
@@ -243,6 +245,7 @@ function submit(){
   $('result').className='result '+(r.ok?'ok':'bad');
   if(r.ok){
     if(roundSolved){
+      saveStats();
       $('result').textContent='✓ 正确！'+raw+' = '+target+'　这题已经计过分了，点「换一题」继续。';
       return;
     }
@@ -250,10 +253,10 @@ function submit(){
     var cap=Number.MAX_SAFE_INTEGER-1;
     stats.streak=Math.min(stats.streak+1,cap); stats.solved=Math.min(stats.solved+1,cap);
     if(stats.streak>stats.best) stats.best=stats.streak;
-    saveStats(); render();
+    saveStats(); renderStats();
     $('result').textContent='✓ 正确！'+raw+' = '+target+'　连胜 '+stats.streak+'　点「换一题」继续。';
   }else{
-    if(!roundSolved&&stats.streak!==0){ stats.streak=0; saveStats(); render(); }
+    if(!roundSolved&&stats.streak!==0){ stats.streak=0; saveStats(); renderStats(); }
     $('result').textContent='✗ '+r.msg;
   }
 }
