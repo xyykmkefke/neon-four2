@@ -77,6 +77,10 @@ ok('factorial overflow reports non-finite', (() => {
   const r = evaluate('(2^2^22)!', 1);
   return !r.ok && !/阶乘/.test(r.msg) && /有限数/.test(r.msg);
 })());
+ok('factorial snaps float-zero residue', (() => {
+  const r = evaluate('(2.2-2-.2)!', 1);
+  return r.ok && r.value === 1;
+})());
 ok('illegal astral char reported as codepoint', /U\+1F600/.test(evaluate('2+2+2+2\u{1F600}', 8).msg));
 ok('illegal NBSP reported as codepoint', /U\+00A0/.test(evaluate('2+2+2+2\u00A0', 8).msg));
 ok('nested parens within limit parse', (() => {
@@ -89,6 +93,10 @@ ok('long unary chain rejected deterministically', (() => {
 })());
 ok('paren depth limit enforced directly', (() => {
   try { parseValue(tokenize('('.repeat(201) + '2' + ')'.repeat(201))); return false; }
+  catch (e) { return /嵌套太深/.test(e.message); }
+})());
+ok('power chain depth limited directly', (() => {
+  try { parseValue(tokenize('2^'.repeat(210) + '2')); return false; }
   catch (e) { return /嵌套太深/.test(e.message); }
 })());
 ok('float-zero residue accepted for target 0', evaluate('2.2-2-.2', 0).ok);
@@ -303,10 +311,10 @@ for (const [raw, want, label] of [
   ['{"streak":-5,"best":-1,"solved":"abc"}', { streak: 0, best: 0, solved: 0 }, 'negative/garbage stats clamped'],
   ['{"streak":1e400,"best":2,"solved":3}', { streak: 0, best: 2, solved: 3 }, 'Infinity streak clamped, valid kept'],
   ['not json', { streak: 0, best: 0, solved: 0 }, 'malformed stats fall back to zero'],
-  ['{"streak":3,"best":5,"solved":2}', { streak: 3, best: 5, solved: 2 }, 'valid stats preserved'],
+  ['{"streak":3,"best":5,"solved":7}', { streak: 3, best: 5, solved: 7 }, 'valid stats preserved'],
   ['{"streak":"0x10","best":"1e3","solved":2.5}', { streak: 0, best: 0, solved: 0 }, 'non-number types rejected'],
   ['{"streak":true,"best":[1],"solved":null}', { streak: 0, best: 0, solved: 0 }, 'boolean/array/null rejected'],
-  ['{"streak":5,"best":1,"solved":2}', { streak: 5, best: 5, solved: 2 }, 'best raised to streak'],
+  ['{"streak":5,"best":1,"solved":2}', { streak: 5, best: 5, solved: 5 }, 'best/solved raised to streak'],
   ['{"streak":1e308,"best":0,"solved":0}', { streak: 0, best: 0, solved: 0 }, 'unsafe huge value rejected'],
   ['{"streak":9007199254740992,"best":0,"solved":0}', { streak: 0, best: 0, solved: 0 }, 'value above MAX_SAFE rejected'],
 ]) {
@@ -362,6 +370,35 @@ for (const [raw, want, label] of [
   els.expr.value = '2+2+2+2';
   api.submit();
   ok('storage failure is surfaced', api.getStats().solved === 1 && /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+}
+
+{
+  const orig = Math.random;
+  const seq = [0, 0.5];
+  Math.random = () => (seq.length ? seq.shift() : 0.5);
+  let api;
+  try { api = loadApp().api; } finally { Math.random = orig; }
+  ok('first target can be 0', api.getTarget() === 0, String(api.getTarget()));
+}
+
+{
+  const cap = 9007199254740990;
+  const { api, els, store } = loadApp('{"streak":' + cap + ',"best":' + cap + ',"solved":' + cap + '}');
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const s = api.getStats();
+  const reloaded = loadApp(store['neon-four2-stats']).api.getStats();
+  ok('counters clamp at safe integer', s.streak === cap && s.best === cap && s.solved === cap && reloaded.streak === cap && reloaded.solved === cap, JSON.stringify({ s, reloaded }));
+}
+
+{
+  const { api, els, store } = loadApp();
+  api.setTarget(9);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  api.submit();
+  ok('wrong answers at zero streak do not rewrite storage', store['neon-four2-stats'] === undefined, String(store['neon-four2-stats']));
 }
 
 console.log('--- 6. page safety & docs consistency ---');

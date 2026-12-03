@@ -106,8 +106,10 @@ function tokenize(src){
 
 function fact(n){
   if(!Number.isFinite(n)) throw new Error('结果太大，无法表示');
-  if(!Number.isInteger(n)||n<0||n>20) throw new Error('阶乘只支持 0 到 20 的整数');
-  var r=1; for(var k=2;k<=n;k++) r*=k; return r;
+  var m=Math.round(n);
+  if(Math.abs(n-m)>1e-9*Math.max(1,Math.abs(n))) throw new Error('阶乘只支持 0 到 20 的整数');
+  if(m<0||m>20) throw new Error('阶乘只支持 0 到 20 的整数');
+  var r=1; for(var k=2;k<=m;k++) r*=k; return r;
 }
 
 function parseValue(tokens){
@@ -125,7 +127,9 @@ function parseValue(tokens){
   function power(){
     var b=postfix();
     if(eat('^')){
+      enter();
       var r=Math.pow(b, unary());
+      depth--;
       if(Number.isNaN(r)) throw new Error('这个表达式没有实数结果');
       if(!Number.isFinite(r)) throw new Error('结果不是有限数');
       if(r===0&&b!==0) throw new Error('结果太小，无法表示');
@@ -170,18 +174,18 @@ function fmtNum(v){ return String(Number(v.toPrecision(12))); }
 
 var $=function(id){ return document.getElementById(id); };
 var stats=loadStats();
-var target=TARGETS[0];
+var target=null;
 var roundSolved=false;
 
 function loadStats(){
   try{
     var s=JSON.parse(localStorage.getItem('neon-four2-stats')||'{}');
-    var streak=statCount(s.streak),best=statCount(s.best);
-    return {streak:streak,best:Math.max(best,streak),solved:statCount(s.solved)};
+    var streak=statCount(s.streak),best=Math.max(statCount(s.best),streak),solved=statCount(s.solved);
+    return {streak:streak,best:best,solved:Math.max(solved,best)};
   }catch(e){ return {streak:0,best:0,solved:0}; }
 }
 function statCount(v){
-  return typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=Number.MAX_SAFE_INTEGER?v:0;
+  return typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER?v:0;
 }
 var saveWarned=false;
 function saveStats(){
@@ -227,12 +231,13 @@ function submit(){
       return;
     }
     roundSolved=true;
-    stats.streak+=1; stats.solved+=1;
+    var cap=Number.MAX_SAFE_INTEGER-1;
+    stats.streak=Math.min(stats.streak+1,cap); stats.solved=Math.min(stats.solved+1,cap);
     if(stats.streak>stats.best) stats.best=stats.streak;
     saveStats(); render();
     $('result').textContent='✓ 正确！'+raw+' = '+target+'　连胜 '+stats.streak+'　点「换一题」继续。';
   }else{
-    if(!roundSolved){ stats.streak=0; saveStats(); render(); }
+    if(!roundSolved&&stats.streak!==0){ stats.streak=0; saveStats(); render(); }
     $('result').textContent='✗ '+r.msg;
   }
 }
