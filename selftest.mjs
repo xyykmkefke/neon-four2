@@ -17,7 +17,22 @@ const appRest = appParts[1].split('// --- APP END ---');
 if (appRest.length !== 2 || !appRest[0].trim()) { console.error('FAIL: APP END marker must appear once after APP START'); process.exit(1); }
 const appBody = appRest[0];
 
-const api = new Function(core + '\nreturn { evaluate, SOLUTIONS, TARGETS, tokenize, parseValue };')();
+const mk = (s) => html.indexOf(s);
+const scriptOpen = mk('<script>'), scriptClose = mk('</script>');
+const coreStart = mk('// --- CORE START ---'), coreEnd = mk('// --- CORE END ---');
+const appStart = mk('// --- APP START ---'), appEnd = mk('// --- APP END ---');
+if (!(scriptOpen !== -1 && scriptClose !== -1 && coreStart > scriptOpen && coreEnd > coreStart && appStart > coreEnd && appEnd > appStart && appEnd < scriptClose)) {
+  console.error('FAIL: marker topology must be script > CORE START > CORE END > APP START > APP END');
+  process.exit(1);
+}
+
+let api;
+try {
+  api = new Function(core + '\nreturn { evaluate, SOLUTIONS, TARGETS, tokenize, parseValue };')();
+} catch (e) {
+  console.error('FAIL: core script failed to load: ' + e.message);
+  process.exit(1);
+}
 const { evaluate, SOLUTIONS, TARGETS, parseValue, tokenize } = api;
 
 let pass = 0, fail = 0;
@@ -176,9 +191,12 @@ function emit(el, type, ev) { for (const fn of el.listeners[type] || []) fn(ev);
 
 {
   const { api, els } = loadApp();
+  els.expr.value = 'stale';
+  els.result.textContent = 'stale';
   api.newRound();
   ok('newRound renders target', els.target.textContent === String(api.getTarget()), els.target.textContent);
-  ok('newRound clears input and result', els.expr.value === '' && els.result.className === 'result', JSON.stringify({ v: els.expr.value, c: els.result.className }));
+  ok('newRound clears input and result', els.expr.value === '' && els.result.className === 'result' && els.result.textContent !== 'stale', JSON.stringify({ v: els.expr.value, t: els.result.textContent }));
+  ok('newRound focuses the input', els.expr.focused === true, String(els.expr.focused));
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
   emit(els.go, 'click', {});
@@ -191,6 +209,14 @@ function emit(el, type, ev) { for (const fn of el.listeners[type] || []) fn(ev);
   ok('Enter submits and marks a wrong answer', els.streak.textContent === '0' && /bad/.test(els.result.className), JSON.stringify({ s: els.streak.textContent, c: els.result.className }));
   emit(els.hint, 'click', {});
   ok('hint renders a solution', /可行解/.test(els.hintbox.textContent), els.hintbox.textContent);
+  const hintExpr = (els.hintbox.textContent.split('可行解：')[1] || '').split('　')[0];
+  ok('hint solution actually solves the target', hintExpr.length > 0 && evaluate(hintExpr, api.getTarget()).ok, hintExpr);
+
+  const before = api.getTarget();
+  els.expr.value = 'stale';
+  els.result.textContent = 'stale';
+  emit(els.next, 'click', {});
+  ok('next starts a fresh round', els.expr.value === '' && api.getTarget() !== before && els.result.textContent !== 'stale', JSON.stringify({ before, after: api.getTarget() }));
 }
 
 {
@@ -445,9 +471,10 @@ console.log('--- 6. page safety & docs consistency ---');
   const listed = (readme.match(/目标数（([^）]+)）/) || [])[1];
   const listedTargets = listed ? listed.split('/').map((s) => Number(s.trim())) : [];
   ok('README target list matches TARGETS', listedTargets.length === TARGETS.length && listedTargets.every((t, i) => t === TARGETS[i]), JSON.stringify(listedTargets));
-  ok('page has no external resource references', !/(?:src|href)\s*=\s*["']https?:/i.test(html) && !/url\(\s*["']?https?:/i.test(html));
-  ok('page has no eval/innerHTML sinks', !/\beval\s*\(|new Function\s*\(|innerHTML\s*=|insertAdjacentHTML|document\.write\s*\(/.test(html));
+  ok('page has no external resource references', !/\b(?:src|href|srcset)\s*=/i.test(html) && !/@import|url\(\s*['"]?(?:https?:|\/\/)/i.test(html));
+  ok('page has no eval/sink/network APIs', !/\beval\s*\(|\bFunction\s*\(|new Function\s*\(|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|setAttribute\s*\(\s*['"]on|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\s*\(|import\s*\(/.test(html));
   ok('result area wraps long text', /\.result\{[^}]*overflow-wrap\s*:\s*anywhere/.test(html));
+  ok('target and hint are live regions', /id="target"[^>]*aria-live="polite"/.test(html) && /id="hintbox"[^>]*aria-live="polite"/.test(html));
 }
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
