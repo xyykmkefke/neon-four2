@@ -53,6 +53,11 @@ ok('factorial argument > 20 rejected', (() => {
   try { parseValue(tokenize('(22+22)!')); return false; }
   catch (e) { return /阶乘/.test(e.message); }
 })());
+ok('deep nesting rejected with Chinese message', (() => {
+  const deep = '('.repeat(8000) + '2' + ')'.repeat(8000) + '+2+2+2';
+  const r = evaluate(deep, 8);
+  return !r.ok && /嵌套太深/.test(r.msg);
+})());
 
 console.log('--- 4. input/output samples ---');
 for (const s of ['2+2+2+2', '22/2-2', '2^2^2', '2/.2/2+2', '222/2']) {
@@ -60,6 +65,63 @@ for (const s of ['2+2+2+2', '22/2-2', '2^2^2', '2/.2/2+2', '222/2']) {
 }
 console.log('  IN  evaluate("2+2+2+2", 9)  OUT ' + JSON.stringify(evaluate('2+2+2+2', 9)));
 console.log('  IN  evaluate("2+2", 4)       OUT ' + JSON.stringify(evaluate('2+2', 4)));
+
+console.log('--- 5. state / DOM regression (stubbed) ---');
+// 用最小 DOM + localStorage 桩加载完整内联脚本，覆盖 submit/newRound/loadStats。
+function loadApp(statsRaw) {
+  const els = {};
+  const el = (id) => els[id] || (els[id] = {
+    value: '', textContent: '', className: '', focused: false, listeners: {},
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    focus() { this.focused = true; },
+  });
+  const document = { getElementById: el };
+  const store = {};
+  if (statsRaw !== undefined) store['neon-four2-stats'] = statsRaw;
+  const localStorage = {
+    getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+    setItem(k, v) { store[k] = String(v); },
+  };
+  const body = html.split('<script>')[1].split('</script>')[0];
+  const api = new Function('document', 'localStorage', body + `
+    return { submit: submit, newRound: newRound,
+             getStats: function(){ return { streak: stats.streak, best: stats.best, solved: stats.solved }; },
+             setTarget: function(t){ target = t; } };`)(document, localStorage);
+  return { api, els };
+}
+
+{
+  const { api, els } = loadApp();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  api.submit();
+  const once = api.getStats();
+  ok('re-submitting a solved round scores once', once.solved === 1 && once.streak === 1, JSON.stringify(once));
+
+  api.newRound();
+  api.setTarget(9);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const afterWrong = api.getStats();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const afterRight = api.getStats();
+  ok('wrong answer resets streak', afterWrong.streak === 0, JSON.stringify(afterWrong));
+  ok('correct answer after a wrong one in a new round counts', afterRight.solved === 2 && afterRight.streak === 1, JSON.stringify(afterRight));
+}
+
+for (const [raw, want, label] of [
+  ['{"streak":-5,"best":-1,"solved":"abc"}', { streak: 0, best: 0, solved: 0 }, 'negative/garbage stats clamped'],
+  ['{"streak":1e400,"best":2,"solved":3}', { streak: 0, best: 2, solved: 3 }, 'Infinity streak clamped, valid kept'],
+  ['not json', { streak: 0, best: 0, solved: 0 }, 'malformed stats fall back to zero'],
+  ['{"streak":3,"best":5,"solved":2}', { streak: 3, best: 5, solved: 2 }, 'valid stats preserved'],
+]) {
+  const { api } = loadApp(raw);
+  const s = api.getStats();
+  ok(label, s.streak === want.streak && s.best === want.best && s.solved === want.solved, JSON.stringify(s));
+}
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

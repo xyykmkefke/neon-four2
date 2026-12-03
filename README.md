@@ -37,11 +37,11 @@ python -m http.server 8765
 ## 检验 / Verification
 
 ```
-node selftest.mjs     # 确定性自测：解表自洽、代数优先级、拒绝用例、输入输出样例；退出码 0 = 通过
+node selftest.mjs     # 确定性自测：解表自洽、代数优先级、拒绝用例、输入输出样例、状态/DOM 回归；退出码 0 = 通过
 ```
 
-自测脚本从 `index.html` 中截取 `CORE` 代码块，直接驱动产品里真正的解析器（无 DOM、无 `eval`），
-因此测的就是线上逻辑本身。网页侧另经 HTML 标签闭合检查、无外部资源引用检查、本地 HTTP 200 探活。
+自测脚本直接取 `index.html` 里的真实代码运行（解析器从 `CORE` 块截取；状态逻辑用最小 DOM/localStorage 桩加载完整内联脚本），
+因此测的就是线上逻辑本身；网页本体不使用 `eval`。网页侧另经 HTML 标签闭合检查、无外部资源引用检查、本地 HTTP 200 探活。
 
 ## 灵感来源 / Inspiration
 
