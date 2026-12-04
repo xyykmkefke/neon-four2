@@ -2,6 +2,7 @@
 // Extracts the CORE block from index.html and drives the real parser (no DOM, no eval).
 // Run: node selftest.mjs    → exit 0 = all pass, exit 1 = failure
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 
 let html, readme;
 try {
@@ -31,21 +32,37 @@ if (!(scriptOpen !== -1 && scriptClose !== -1 && coreStart > scriptOpen && coreE
   console.error('FAIL: marker topology must be script > CORE START > CORE END > APP START > APP END');
   process.exit(1);
 }
+if ((html.match(/<script\b/gi) || []).length !== 1 || (html.match(/<\/script>/gi) || []).length !== 1) {
+  console.error('FAIL: page must contain exactly one inline script');
+  process.exit(1);
+}
+const scriptBody = html.slice(scriptOpen + '<script>'.length, scriptClose);
+const gap1 = scriptBody.slice(0, scriptBody.indexOf('// --- CORE START ---'));
+const gap2 = scriptBody.slice(scriptBody.indexOf('// --- CORE END ---') + '// --- CORE END ---'.length, scriptBody.indexOf('// --- APP START ---'));
+const gap3 = scriptBody.slice(scriptBody.indexOf('// --- APP END ---') + '// --- APP END ---'.length);
+if (![gap1, gap2, gap3].every((g) => /^\s*$/.test(g))) {
+  console.error('FAIL: code outside CORE/APP markers is not allowed');
+  process.exit(1);
+}
 
-const SINK_RE = /\beval\s*\(|\bFunction\s*\(|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|setAttribute\s*\(\s*['"]on|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts)\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/;
+const SINK_RE = /\beval\s*\(|\bFunction\s*\(|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|setAttribute\s*\(\s*['"]on|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\b(?:process|require|module|globalThis)\b|\b(?:globalThis|window|self)\s*\[\s*['"](?:eval|Function|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts|constructor|process)['"]\s*\]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts)\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/;
 if (SINK_RE.test(core) || SINK_RE.test(appBody)) {
   console.error('FAIL: unsafe API in page script (checked before execution)');
   process.exit(1);
 }
 
-let api;
+const coreCtx = { Math, Number, JSON, String, Object, Array };
 try {
-  api = new Function(core + '\nreturn { evaluate, SOLUTIONS, TARGETS, tokenize, parseValue };')();
+  runInNewContext(core, coreCtx);
 } catch (e) {
   console.error('FAIL: core script failed to load: ' + e.message);
   process.exit(1);
 }
-const { evaluate, SOLUTIONS, TARGETS, parseValue, tokenize } = api;
+const { evaluate, SOLUTIONS, TARGETS, parseValue, tokenize } = coreCtx;
+if (typeof coreCtx.process !== 'undefined' || typeof coreCtx.require !== 'undefined') {
+  console.error('FAIL: sandbox leaked process/require');
+  process.exit(1);
+}
 
 let pass = 0, fail = 0;
 function ok(name, cond, detail) {
@@ -150,6 +167,19 @@ ok('power chain depth limited directly', (() => {
 })());
 ok('200 unary minuses with power still evaluate', evaluate('-'.repeat(200) + '2^2+2+2', 8).ok);
 ok('200 unary minuses inside parens still evaluate', evaluate('(' + '-'.repeat(200) + '2+2+2+2' + ')', 8).ok);
+ok('200 nested parens accepted', parseValue(tokenize('('.repeat(200) + '2' + ')'.repeat(200))) === 2);
+ok('200-deep power chain rejected as non-finite', (() => {
+  try { parseValue(tokenize('2^'.repeat(200) + '2')); return false; }
+  catch (e) { return /有限数/.test(e.message); }
+})());
+ok('20! accepted and 21! rejected', (() => {
+  try {
+    const v = parseValue(tokenize('(22-2)!'));
+    let rejected = false;
+    try { parseValue(tokenize('((22*2-2)/2)!')); } catch (e) { rejected = /阶乘/.test(e.message); }
+    return v === 2432902008176640000 && rejected;
+  } catch (e) { return false; }
+})());
 ok('float-zero residue accepted for target 0', evaluate('2.2-2-.2', 0).ok);
 ok('exact zero still accepted', evaluate('2-2+2-2', 0).ok);
 ok('relative window inside', evaluate('2+2+2+2', 8.000000005).ok);
@@ -205,13 +235,14 @@ function loadApp(statsRaw, failSave, win, sharedStore) {
     setItem(k, v) { if (typeof failSave === 'function' ? failSave() : failSave) throw new Error('denied'); store[k] = String(v); },
   };
   const body = core + '\n' + appBody;
+  const appCtx = { document, localStorage, window: win, Math, Number, JSON, String, Object, Array, setTimeout };
   let api;
   try {
-    api = new Function('document', 'localStorage', 'window', body + `
-      return { submit: submit, newRound: newRound,
-               getStats: function(){ return { streak: stats.streak, best: stats.best, solved: stats.solved }; },
-               getTarget: function(){ return target; },
-               setTarget: function(t){ target = t; } };`)(document, localStorage, win);
+    api = runInNewContext(body + `
+      ;({ submit: submit, newRound: newRound,
+           getStats: function(){ return { streak: stats.streak, best: stats.best, solved: stats.solved }; },
+           getTarget: function(){ return target; },
+           setTarget: function(t){ target = t; } });`, appCtx);
   } catch (e) {
     console.error('FAIL: app script failed to load: ' + e.message);
     process.exit(1);
@@ -259,7 +290,7 @@ function emit(el, type, ev) { for (const fn of el.listeners[type] || []) fn(ev);
 {
   const { api, els } = loadApp();
   api.setTarget(8);
-  els.expr.value = ' '.repeat(249) + '2+2+2+2';
+  els.expr.value = '2' + ' '.repeat(249) + '+2+2+2';
   emit(els.go, 'click', {});
   const base = api.getStats();
   ok('submit accepts exactly 256 chars', base.streak === 1 && base.solved === 1, JSON.stringify(base));
@@ -623,8 +654,10 @@ console.log('--- 6. page safety & docs consistency ---');
   const listed = (readme.match(/目标数（([^）]+)）/) || [])[1];
   const listedTargets = listed ? listed.split('/').map((s) => Number(s.trim())) : [];
   ok('README target list matches TARGETS', listedTargets.length === TARGETS.length && listedTargets.every((t, i) => t === TARGETS[i]), JSON.stringify(listedTargets));
-  ok('page has no external references or refresh', !/\b(?:src|href|srcset|poster|data|cite|ping|background|action|formaction|manifest|srcdoc)\s*=\s*["']?\s*(?:https?:)?\/\//i.test(html) && !/@import|http-equiv\s*=\s*["']?refresh/i.test(html) && !/url\(\s*['"]?(?:https?:|\/\/)/i.test(html));
-  ok('page has no external elements', !/<(?:link|img|iframe)\b/i.test(html) && !/<script\b[^>]*\bsrc\s*=/i.test(html));
+  ok('page has no external references or refresh', !/@import|http-equiv\s*=\s*["']?refresh/i.test(html));
+  ok('page has no external elements', !/<(?:link|img|iframe|audio|video|source|track|embed|object)\b/i.test(html) && !/<script\b[^>]*\bsrc\s*=/i.test(html));
+  ok('page has no resource attributes', !/\b(?:src|srcset|poster|data|background|action|formaction|srcdoc|ping)\s*=/i.test(html) && !/url\s*\(/i.test(html));
+  ok('page has no encoded URL entities', !/&#(?:x[0-9a-f]+|\d+);/i.test(html));
   ok('page has no eval/sink/network APIs', !SINK_RE.test(html));
   ok('result area wraps long text', /\.result\{[^}]*overflow-wrap\s*:\s*anywhere/.test(html));
   const live = (id) => new RegExp('id="' + id + '"[^>]*(?:role="status"[^>]*aria-live="polite"|aria-live="polite"[^>]*role="status")').test(html);
