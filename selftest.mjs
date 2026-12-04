@@ -59,14 +59,19 @@ if (![gap1, gap2, gap3].every((g) => /^\s*$/.test(g))) {
   process.exit(1);
 }
 
-const SINK_RE = /\beval\s*\(|\bFunction\b|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|\bsetAttribute\s*\(|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\bnew\s+(?:Audio|Image|SharedWorker|RTCPeerConnection|WebTransport|BroadcastChannel)\s*\(|\.\s*constructor\b|\.\s*(?:src|srcset|poster|data|href)\s*=|document\.cookie|\bcreateElement\s*\(|\bserviceWorker\b|\b(?:process|require|module|globalThis)\b|\b(?:globalThis|window|self)\s*\[\s*['"](?:eval|Function|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts|constructor|process)['"]\s*\]|\[\s*['"](?:write|sendBeacon|src|href|setItem)['"]\s*\]|\blocation\s*(?:\.\s*href)?\s*=[^=]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts|WebTransport|BroadcastChannel)\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/;
+const SINK_RE = /\beval\s*(?:\?\.)?\s*\(|\(\s*0\s*,\s*eval\s*\)\s*\(|\bFunction\b|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|\bsetAttribute\s*\(|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\bnew\s+(?:(?:window|self|top)\s*\.\s*)?(?:Audio|Image|SharedWorker|RTCPeerConnection|WebTransport|BroadcastChannel|AudioContext|OfflineAudioContext|FontFace)\s*\(|\.\s*constructor\b|\.\s*(?:src|srcset|poster|data|href)\s*=|document\.cookie|\bcreateElement\s*\(|\bserviceWorker\b|\baudioWorklet\b|\baddModule\b|\b(?:process|require|module|globalThis)\b|\bthis\s*\[[^\]]*\]\s*\(|\b(?:globalThis|window|self)\s*\[\s*['"](?:eval|Function|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts|constructor|process)['"]\s*\]|\[\s*['"](?:write|sendBeacon|src|href|setItem)['"]\s*\]|\blocation\s*(?:\.\s*href)?\s*=[^=]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts|WebTransport|BroadcastChannel)\s*(?:\?\.)?\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/;
 const INLINE_HANDLER_RE = /\bon[a-z]+\s*=/i;
 const JS_URL_RE = /javascript\s*:/i;
 const ELEM_RE = /<(?:link|img|iframe|audio|video|source|track|embed|object|base|svg|use|image)\b/i;
 const ATTR_RE = /<[^>]*[\s/](?:src|srcset|poster|data|background|action|formaction|srcdoc|ping|href|xlink:href|cite|manifest)\s*=/i;
 const CSS_RE = /url\s*\(|image-set\s*\(|cross-fade\s*\(/i;
+const UNICODE_ESCAPE_RE = /\\u[0-9a-fA-F]{4}/;
 if (SINK_RE.test(core) || SINK_RE.test(appBody)) {
   console.error('FAIL: unsafe API in page script (checked before execution)');
+  process.exit(1);
+}
+if (UNICODE_ESCAPE_RE.test(core) || UNICODE_ESCAPE_RE.test(appBody)) {
+  console.error('FAIL: unicode escapes hide identifiers from the sink check');
   process.exit(1);
 }
 
@@ -78,7 +83,7 @@ try {
   console.error('FAIL: core script failed to load: ' + e.message);
   process.exit(1);
 }
-const { evaluate, SOLUTIONS, TARGETS, parseValue, tokenize } = coreCtx;
+const { evaluate, SOLUTIONS, TARGETS, parseValue, tokenize, fact } = coreCtx;
 if (typeof coreCtx.process !== 'undefined' || typeof coreCtx.require !== 'undefined') {
   console.error('FAIL: sandbox leaked process/require');
   process.exit(1);
@@ -152,6 +157,11 @@ ok('factorial rejects non-integer residue', (() => {
   return !r.ok && /阶乘/.test(r.msg);
 })());
 ok('factorial rejects negative values', rejects('((2-2)-2-2)!', 1, /阶乘/));
+ok('factorial snaps tiny negative residue', fact(-1.8e-16) === 1);
+ok('factorial rejects negative non-integer residue', (() => {
+  try { fact(-0.5); return false; }
+  catch (e) { return /阶乘/.test(e.message); }
+})());
 ok('factorial snaps negative residue', (() => {
   const r = evaluate('(-(2^-222))!', 1);
   return r.ok && r.value === 1;
@@ -169,7 +179,11 @@ ok('0^0 is rejected', (() => {
 ok('0 to a negative zero exponent is rejected', !evaluate('(2-2)^(-(2-2))', 1).ok);
 ok('tokenizer errors win over the four-2 count', /不允许的字符/.test(evaluate('2+2x', 0).msg) && /小数点/.test(evaluate('2..2', 0).msg));
 ok('trailing decimal point is rejected', /小数点后面/.test(evaluate('2.+2+2+2', 8).msg) && /小数点后面/.test(evaluate('2222.', 8).msg));
-ok('non-finite target is rejected', evaluate('2+2+2+2', undefined).msg === '目标无效' && evaluate('2+2+2+2', NaN).msg === '目标无效');
+ok('factorial chains apply repeatedly', evaluate('(2+2-2/2)!!', 720).ok && parseValue(tokenize('(2+2-2/2)!!')) === 720);
+ok('non-finite target is rejected', ['undefined', 'NaN', 'Infinity', '-Infinity'].every((k) => {
+  const t = { undefined, NaN, Infinity, '-Infinity': -Infinity }[k];
+  return evaluate('2+2+2+2', t).msg === '目标无效';
+}));
 ok('nested parens within limit parse', (() => {
   const e = '('.repeat(120) + '2' + ')'.repeat(120) + '+2+2+2';
   return e.length <= 256 && evaluate(e, 8).ok;
@@ -240,6 +254,18 @@ ok('sample two-2s rejected', !r2.ok && /四个 2/.test(r2.msg), JSON.stringify(r
 
 console.log('--- 5. state / DOM regression (stubbed) ---');
 // 用最小 DOM + localStorage 桩加载完整内联脚本，覆盖 submit/newRound/loadStats。
+// 所有从宿主发起的调用都经 runInContext + timeout，避免页面代码在导出函数里死循环卡住自测。
+function makeApi(ctx, timeout) {
+  const run = (code) => runInContext(code, ctx, { timeout: timeout || 2000 });
+  return {
+    run,
+    submit() { run('submit();'); },
+    newRound() { run('newRound();'); },
+    getStats() { return run('({ streak: stats.streak, best: stats.best, solved: stats.solved })'); },
+    getTarget() { return run('target'); },
+    setTarget(t) { run('target=' + Number(t) + ';'); },
+  };
+}
 function loadApp(statsRaw, failSave, win, sharedStore, failGet, rngSeq) {
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
   const els = {};
@@ -256,25 +282,37 @@ function loadApp(statsRaw, failSave, win, sharedStore, failGet, rngSeq) {
     setItem(k, v) { if (typeof failSave === 'function' ? failSave() : failSave) throw new Error('denied'); store[k] = String(v); },
   };
   const body = core + '\n' + appBody;
-  const appCtx = makeCtx({ document, localStorage, window: win, setTimeout });
+  let appCtx;
+  // 页面里 setTimeout 的回调同样是不可信代码，必须回到 vm 的 timeout 内执行。
+  const setTimeoutGuarded = (fn, ms) => setTimeout(() => {
+    appCtx.__deferred = fn;
+    try { runInContext('__deferred();', appCtx, { timeout: 2000 }); } catch (e) { /* 超时/异常都不能带走自测进程 */ }
+  }, ms);
+  appCtx = makeCtx({ document, localStorage, window: win, setTimeout: setTimeoutGuarded });
   if (rngSeq) {
     runInContext(`Math.random=(function(){var s=${JSON.stringify(rngSeq)};var i=0;return function(){if(i<s.length)return s[i++];throw new Error('rng exhausted');};})();`, appCtx);
   }
-  let api;
   try {
-    api = runInContext(body + `
-      ;({ submit: submit, newRound: newRound,
-           getStats: function(){ return { streak: stats.streak, best: stats.best, solved: stats.solved }; },
-           getTarget: function(){ return target; },
-           setTarget: function(t){ target = t; } });`, appCtx, { timeout: 2000 });
+    runInContext(body, appCtx, { timeout: 2000 });
   } catch (e) {
     console.error('FAIL: app script failed to load: ' + e.message);
     process.exit(1);
   }
-  return { api, els, store };
+  return { api: makeApi(appCtx), els, store };
 }
 
 function emit(el, type, ev) { for (const fn of el.listeners[type] || []) fn(ev); }
+
+{
+  const ctx = makeCtx({});
+  runInContext('function spin(){ while(1){} }', ctx);
+  const api = makeApi(ctx, 50);
+  const started = Date.now();
+  let err = null;
+  try { api.run('spin();'); } catch (e) { err = e; }
+  ok('host calls into vm are timeout-guarded', /timed out/i.test(String(err && err.message)) && Date.now() - started < 1500,
+    JSON.stringify({ msg: err && err.message, ms: Date.now() - started }));
+}
 
 {
   const { api, els } = loadApp();
@@ -857,6 +895,11 @@ console.log('--- 6. page safety & docs consistency ---');
   ok('page has no encoded URL entities', !/&#(?:x[0-9a-f]+|\d+);/i.test(htmlNoScript));
   ok('page has no eval/sink/network APIs', !SINK_RE.test(html));
   ok('sink detector catches representative payloads', SINK_RE.test('fetch("x")') && SINK_RE.test('location.href="x"') && SINK_RE.test('img.src="x"') && SINK_RE.test('globalThis["eval"]("1")') && SINK_RE.test('x.constructor("1")') && SINK_RE.test('new WebTransport("x")') && SINK_RE.test('new BroadcastChannel("x")'));
+  ok('sink detector catches prefixed constructors and optional/indirect calls',
+    SINK_RE.test('new window.Image()') && SINK_RE.test('new self.Audio()') && SINK_RE.test('new FontFace("x","url(y)")') &&
+    SINK_RE.test('x.audioWorklet.addModule("y")') && SINK_RE.test('fetch?.("x")') && SINK_RE.test('(0,eval)("1")') &&
+    SINK_RE.test('eval?.("1")') && SINK_RE.test('this["fe"+"tch"]("x")'));
+  ok('unicode escape detector catches hidden identifiers', UNICODE_ESCAPE_RE.test('fe\\u0074ch') && !UNICODE_ESCAPE_RE.test('fetch'));
   ok('script end-tag detector handles case/whitespace', /<\/script[\s/>]/i.test('x</script >') && /<\/script[\s/>]/i.test('</SCRIPT/>') && !/<\/script[\s/>]/i.test('</scriptx>'));
   ok('inline-handler detector catches onclick/javascript:', INLINE_HANDLER_RE.test('<button onclick="x()">') && JS_URL_RE.test('href="javascript:1"'));
   ok('resource detectors reuse production regexes', ELEM_RE.test('<svg><image href="x">') && ATTR_RE.test('<a href="x">') && CSS_RE.test('a{background:image-set("x" 1x)}'));
