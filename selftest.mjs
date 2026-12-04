@@ -2,7 +2,7 @@
 // Extracts the CORE block from index.html and drives the real parser (no DOM, no eval).
 // Run: node selftest.mjs    → exit 0 = all pass, exit 1 = failure
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { createContext, runInContext } from 'node:vm';
 
 let html, readme;
 try {
@@ -25,18 +25,29 @@ if (appRest.length !== 2 || !appRest[0].trim()) { console.error('FAIL: APP END m
 const appBody = appRest[0];
 
 const mk = (s) => html.indexOf(s);
-const scriptOpen = mk('<script>'), scriptClose = mk('</script>');
+const scriptOpen = html.search(/<script\b/i);
+const closeMatch = /<\/script[\s/>]/i.exec(html);
+const scriptClose = closeMatch ? closeMatch.index : -1;
 const coreStart = mk('// --- CORE START ---'), coreEnd = mk('// --- CORE END ---');
 const appStart = mk('// --- APP START ---'), appEnd = mk('// --- APP END ---');
-if (!(scriptOpen !== -1 && scriptClose !== -1 && coreStart > scriptOpen && coreEnd > coreStart && appStart > coreEnd && appEnd > appStart && appEnd < scriptClose)) {
+if (scriptOpen === -1 || scriptClose === -1 || scriptClose <= scriptOpen) {
+  console.error('FAIL: page must contain an inline script with an end tag');
+  process.exit(1);
+}
+if (!(coreStart > scriptOpen && coreEnd > coreStart && appStart > coreEnd && appEnd > appStart && appEnd < scriptClose)) {
   console.error('FAIL: marker topology must be script > CORE START > CORE END > APP START > APP END');
   process.exit(1);
 }
-if ((html.match(/<script\b/gi) || []).length !== 1 || (html.match(/<\/script>/gi) || []).length !== 1) {
+if ((html.match(/<script\b/gi) || []).length !== 1) {
   console.error('FAIL: page must contain exactly one inline script');
   process.exit(1);
 }
-const scriptBody = html.slice(scriptOpen + '<script>'.length, scriptClose);
+const scriptBody = html.slice(html.indexOf('>', scriptOpen) + 1, scriptClose);
+if (/<\/script[\s/>]/i.test(scriptBody)) {
+  console.error('FAIL: script body must not contain a script end tag');
+  process.exit(1);
+}
+const htmlNoScript = html.slice(0, scriptOpen) + html.slice(scriptClose);
 const gap1 = scriptBody.slice(0, scriptBody.indexOf('// --- CORE START ---'));
 const gap2 = scriptBody.slice(scriptBody.indexOf('// --- CORE END ---') + '// --- CORE END ---'.length, scriptBody.indexOf('// --- APP START ---'));
 const gap3 = scriptBody.slice(scriptBody.indexOf('// --- APP END ---') + '// --- APP END ---'.length);
@@ -45,15 +56,16 @@ if (![gap1, gap2, gap3].every((g) => /^\s*$/.test(g))) {
   process.exit(1);
 }
 
-const SINK_RE = /\beval\s*\(|\bFunction\s*\(|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|setAttribute\s*\(\s*['"]on|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\b(?:process|require|module|globalThis)\b|\b(?:globalThis|window|self)\s*\[\s*['"](?:eval|Function|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts|constructor|process)['"]\s*\]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts)\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/;
+const SINK_RE = /\beval\s*\(|\bFunction\b|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|\bsetAttribute\s*\(|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\bnew\s+(?:Audio|Image|SharedWorker)\s*\(|\b(?:process|require|module|globalThis)\b|\b(?:globalThis|window|self)\s*\[\s*['"](?:eval|Function|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts|constructor|process)['"]\s*\]|\[\s*['"](?:write|sendBeacon|src|href|setItem)['"]\s*\]|\blocation\s*(?:\.\s*href)?\s*=[^=]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts)\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/;
 if (SINK_RE.test(core) || SINK_RE.test(appBody)) {
   console.error('FAIL: unsafe API in page script (checked before execution)');
   process.exit(1);
 }
 
-const coreCtx = { Math, Number, JSON, String, Object, Array };
+const makeCtx = (extra) => createContext({ ...extra }, { codeGeneration: { strings: false, wasm: false } });
+const coreCtx = makeCtx({});
 try {
-  runInNewContext(core, coreCtx);
+  runInContext(core, coreCtx);
 } catch (e) {
   console.error('FAIL: core script failed to load: ' + e.message);
   process.exit(1);
@@ -118,9 +130,9 @@ ok('NaN reports no real result', (() => {
   return !r.ok && r.msg === '这个表达式没有实数结果';
 })());
 ok('NaN cannot be laundered by ^0', !evaluate('((-2)^.2)^(2-2)', 1).ok);
-ok('factorial overflow reports non-finite', (() => {
-  const r = evaluate('(2^2^22)!', 1);
-  return !r.ok && !/阶乘/.test(r.msg) && /有限数/.test(r.msg);
+ok('factorial overflow reports too large', (() => {
+  try { parseValue(tokenize('2'.repeat(400) + '!')); return false; }
+  catch (e) { return /结果太大/.test(e.message); }
 })());
 ok('factorial snaps float-zero residue', (() => {
   const r = evaluate('(2.2-2-.2)!', 1);
@@ -219,7 +231,7 @@ ok('sample two-2s rejected', !r2.ok && /四个 2/.test(r2.msg), JSON.stringify(r
 
 console.log('--- 5. state / DOM regression (stubbed) ---');
 // 用最小 DOM + localStorage 桩加载完整内联脚本，覆盖 submit/newRound/loadStats。
-function loadApp(statsRaw, failSave, win, sharedStore) {
+function loadApp(statsRaw, failSave, win, sharedStore, failGet, rngSeq) {
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
   const els = {};
   for (const id of ids) els[id] = {
@@ -231,14 +243,17 @@ function loadApp(statsRaw, failSave, win, sharedStore) {
   const store = sharedStore || {};
   if (statsRaw !== undefined) store['neon-four2-stats'] = statsRaw;
   const localStorage = {
-    getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+    getItem(k) { if (failGet) throw new Error('denied'); return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
     setItem(k, v) { if (typeof failSave === 'function' ? failSave() : failSave) throw new Error('denied'); store[k] = String(v); },
   };
   const body = core + '\n' + appBody;
-  const appCtx = { document, localStorage, window: win, Math, Number, JSON, String, Object, Array, setTimeout };
+  const appCtx = makeCtx({ document, localStorage, window: win, setTimeout });
+  if (rngSeq) {
+    runInContext(`Math.random=(function(){var s=${JSON.stringify(rngSeq)};var i=0;return function(){if(i<s.length)return s[i++];throw new Error('rng exhausted');};})();`, appCtx);
+  }
   let api;
   try {
-    api = runInNewContext(body + `
+    api = runInContext(body + `
       ;({ submit: submit, newRound: newRound,
            getStats: function(){ return { streak: stats.streak, best: stats.best, solved: stats.solved }; },
            getTarget: function(){ return target; },
@@ -475,6 +490,15 @@ for (const [raw, want, label] of [
 }
 
 {
+  const { api, els } = loadApp(undefined, false, undefined, undefined, true);
+  ok('getItem failure still loads', api.getStats().streak === 0 && els.streak.textContent === '0', JSON.stringify(api.getStats()));
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  ok('getItem failure is recoverable on save', api.getStats().solved === 1, JSON.stringify(api.getStats()));
+}
+
+{
   const { api, els } = loadApp();
   api.setTarget(8);
   els.expr.value = '2+2+2+2\u00A0';
@@ -535,6 +559,10 @@ for (const [raw, want, label] of [
   ok('storage listener is registered', typeof handler === 'function', typeof handler);
   handler({ key: 'neon-four2-stats' });
   ok('storage event merges best/solved', els.best.textContent === '4' && els.solved.textContent === '5', JSON.stringify({ b: els.best.textContent, d: els.solved.textContent }));
+  ok('storage event keeps local streak', els.streak.textContent === '0', els.streak.textContent);
+  store['neon-four2-stats'] = '{"streak":1,"best":1,"solved":1}';
+  handler({ key: 'neon-four2-stats' });
+  ok('storage event merges instead of reloading', els.best.textContent === '4' && els.solved.textContent === '5', JSON.stringify({ b: els.best.textContent, d: els.solved.textContent }));
   store['neon-four2-stats'] = '{"streak":9,"best":9,"solved":9}';
   handler({ key: 'other' });
   ok('unrelated storage keys are ignored', els.solved.textContent === '5', els.solved.textContent);
@@ -607,25 +635,15 @@ for (const [raw, want, label] of [
 }
 
 {
-  const orig = Math.random;
-  const seq = [0, 0.5];
-  Math.random = () => (seq.length ? seq.shift() : 0.5);
-  let api;
-  try { api = loadApp().api; } finally { Math.random = orig; }
+  const api = loadApp(undefined, false, undefined, undefined, false, [0]).api;
   ok('first target can be 0', api.getTarget() === 0, String(api.getTarget()));
 }
 
 {
-  const orig = Math.random;
-  let n = 0;
-  Math.random = () => { if (n++ > 50) throw new Error('pickTarget did not advance'); return 0.5; };
-  let targetAfter;
-  try {
-    const { api } = loadApp();
-    api.setTarget(8);
-    api.newRound();
-    targetAfter = api.getTarget();
-  } finally { Math.random = orig; }
+  const { api } = loadApp(undefined, false, undefined, undefined, false, [0.5, 0.5]);
+  api.setTarget(8);
+  api.newRound();
+  const targetAfter = api.getTarget();
   ok('pickTarget advances without unbounded retry', targetAfter === 9, String(targetAfter));
 }
 
@@ -654,10 +672,16 @@ console.log('--- 6. page safety & docs consistency ---');
   const listed = (readme.match(/目标数（([^）]+)）/) || [])[1];
   const listedTargets = listed ? listed.split('/').map((s) => Number(s.trim())) : [];
   ok('README target list matches TARGETS', listedTargets.length === TARGETS.length && listedTargets.every((t, i) => t === TARGETS[i]), JSON.stringify(listedTargets));
-  ok('page has no external references or refresh', !/@import|http-equiv\s*=\s*["']?refresh/i.test(html));
-  ok('page has no external elements', !/<(?:link|img|iframe|audio|video|source|track|embed|object)\b/i.test(html) && !/<script\b[^>]*\bsrc\s*=/i.test(html));
-  ok('page has no resource attributes', !/\b(?:src|srcset|poster|data|background|action|formaction|srcdoc|ping)\s*=/i.test(html) && !/url\s*\(/i.test(html));
-  ok('page has no encoded URL entities', !/&#(?:x[0-9a-f]+|\d+);/i.test(html));
+  ok('page has no external references or refresh', !/@import|http-equiv\s*=\s*["']?refresh/i.test(htmlNoScript));
+  ok('page has no external elements', !/<(?:link|img|iframe|audio|video|source|track|embed|object|base|svg|use|image)\b/i.test(htmlNoScript) && !/<script\b[^>]*\bsrc\s*=/i.test(htmlNoScript));
+  ok('page has no resource attributes', !/<[^>]+\s(?:src|srcset|poster|data|background|action|formaction|srcdoc|ping|href|xlink:href|cite|manifest)\s*=/i.test(htmlNoScript));
+  ok('page has no CSS fetch functions', !/url\s*\(|image-set\s*\(|cross-fade\s*\(/i.test(htmlNoScript));
+  ok('page has no inline handlers or script URLs', !/\bon[a-z]+\s*=/i.test(htmlNoScript) && !/javascript\s*:/i.test(htmlNoScript));
+  ok('page has no encoded URL entities', !/&#(?:x[0-9a-f]+|\d+);/i.test(htmlNoScript));
+  ok('page has no eval/sink/network APIs', !SINK_RE.test(html));
+  ok('script end-tag detector handles case/whitespace', /<\/script[\s/>]/i.test('x</script >') && /<\/script[\s/>]/i.test('</SCRIPT/>') && !/<\/script[\s/>]/i.test('</scriptx>'));
+  ok('inline-handler detector catches onclick/javascript:', /\bon[a-z]+\s*=/i.test('<button onclick="x()">') && /javascript\s*:/i.test('href="javascript:1"'));
+  ok('resource detectors catch svg/base/image-set', /<(?:base|svg|use|image)\b/i.test('<svg><image href="x">') && /<[^>]+\s(?:href|xlink:href)\s*=/i.test('<a href="x">') && /image-set\s*\(/i.test('a{background:image-set("x" 1x)}'));
   ok('page has no eval/sink/network APIs', !SINK_RE.test(html));
   ok('result area wraps long text', /\.result\{[^}]*overflow-wrap\s*:\s*anywhere/.test(html));
   const live = (id) => new RegExp('id="' + id + '"[^>]*(?:role="status"[^>]*aria-live="polite"|aria-live="polite"[^>]*role="status")').test(html);
