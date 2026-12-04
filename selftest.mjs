@@ -173,7 +173,7 @@ ok('sample two-2s rejected', !r2.ok && /四个 2/.test(r2.msg), JSON.stringify(r
 
 console.log('--- 5. state / DOM regression (stubbed) ---');
 // 用最小 DOM + localStorage 桩加载完整内联脚本，覆盖 submit/newRound/loadStats。
-function loadApp(statsRaw, failSave, win) {
+function loadApp(statsRaw, failSave, win, sharedStore) {
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
   const els = {};
   for (const id of ids) els[id] = {
@@ -182,7 +182,7 @@ function loadApp(statsRaw, failSave, win) {
     focus() { this.focused = true; },
   };
   const document = { getElementById(id) { if (!els[id]) throw new Error('unknown id: ' + id); return els[id]; } };
-  const store = {};
+  const store = sharedStore || {};
   if (statsRaw !== undefined) store['neon-four2-stats'] = statsRaw;
   const localStorage = {
     getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
@@ -487,12 +487,41 @@ for (const [raw, want, label] of [
   store['neon-four2-stats'] = '{"streak":4,"best":4,"solved":5}';
   ok('storage listener is registered', typeof handler === 'function', typeof handler);
   handler({ key: 'neon-four2-stats' });
-  ok('storage event reloads stats', els.streak.textContent === '4' && els.best.textContent === '4' && els.solved.textContent === '5', JSON.stringify({ s: els.streak.textContent, b: els.best.textContent, d: els.solved.textContent }));
+  ok('storage event merges best/solved', els.best.textContent === '4' && els.solved.textContent === '5', JSON.stringify({ b: els.best.textContent, d: els.solved.textContent }));
   store['neon-four2-stats'] = '{"streak":9,"best":9,"solved":9}';
   handler({ key: 'other' });
-  ok('unrelated storage keys are ignored', els.streak.textContent === '4', els.streak.textContent);
+  ok('unrelated storage keys are ignored', els.solved.textContent === '5', els.solved.textContent);
   handler({ key: 'neon-four2-stats' });
-  ok('matching storage key reloads again', els.streak.textContent === '9', els.streak.textContent);
+  ok('matching storage key merges again', els.best.textContent === '9' && els.solved.textContent === '9', JSON.stringify({ b: els.best.textContent, d: els.solved.textContent }));
+}
+
+{
+  const shared = {};
+  let handlerA = null;
+  const winA = { addEventListener(type, fn) { if (type === 'storage') handlerA = fn; } };
+  const a = loadApp(undefined, false, winA, shared);
+  const b = loadApp(undefined, false, undefined, shared);
+  a.api.setTarget(8); a.els.expr.value = '2+2+2+2'; a.api.submit();
+  a.api.newRound(); a.api.setTarget(8); a.els.expr.value = '2+2+2+2'; a.api.submit();
+  b.api.setTarget(8); b.els.expr.value = '2+2+2+2'; b.api.submit();
+  const disk = JSON.parse(shared['neon-four2-stats']);
+  ok('save merges disk progress instead of overwriting', disk.solved >= 2 && disk.best >= 2, JSON.stringify(disk));
+  handlerA({ key: 'neon-four2-stats' });
+  const afterEvent = a.api.getStats();
+  ok('storage event does not roll stats back', afterEvent.solved >= 2 && a.els.solved.textContent === String(afterEvent.solved), JSON.stringify(afterEvent));
+}
+
+{
+  const shared = { 'neon-four2-stats': '{"streak":5,"best":5,"solved":5}' };
+  let handlerB = null;
+  const winB = { addEventListener(type, fn) { if (type === 'storage') handlerB = fn; } };
+  const b = loadApp(undefined, false, winB, shared);
+  delete shared['neon-four2-stats'];
+  handlerB({ key: null });
+  ok('clear event resets stats', b.api.getStats().streak === 0 && b.els.streak.textContent === '0', JSON.stringify(b.api.getStats()));
+  b.api.setTarget(8); b.els.expr.value = '2+2+2+2'; b.api.submit();
+  const disk = JSON.parse(shared['neon-four2-stats']);
+  ok('cleared stats are not resurrected', disk.solved === 1 && disk.best === 1, JSON.stringify(disk));
 }
 
 {
@@ -515,12 +544,16 @@ for (const [raw, want, label] of [
 
 {
   const orig = Math.random;
-  Math.random = () => 0.5;
-  let api;
-  try { api = loadApp().api; } finally { Math.random = orig; }
-  api.setTarget(8);
-  api.newRound();
-  ok('pickTarget advances without unbounded retry', api.getTarget() !== 8, String(api.getTarget()));
+  let n = 0;
+  Math.random = () => { if (n++ > 50) throw new Error('pickTarget did not advance'); return 0.5; };
+  let targetAfter;
+  try {
+    const { api } = loadApp();
+    api.setTarget(8);
+    api.newRound();
+    targetAfter = api.getTarget();
+  } finally { Math.random = orig; }
+  ok('pickTarget advances without unbounded retry', targetAfter === 9, String(targetAfter));
 }
 
 {

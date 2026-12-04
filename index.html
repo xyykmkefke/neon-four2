@@ -87,16 +87,17 @@ function tokenize(src){
     var cp=src.codePointAt(i), c=String.fromCodePoint(cp);
     if(c===' '||c==='\t'){ i+=c.length; continue; }
     if(c==='2'||c==='.'){
-      var j=i, dots=0;
+      var j=i, dots=0, twos=0;
       while(j<src.length&&(src.charAt(j)==='2'||src.charAt(j)==='.')){
         if(src.charAt(j)==='.'){ dots++; if(dots>1) throw new Error('一个数字里只能有一个小数点'); }
+        else twos++;
         j++;
       }
       var raw=src.slice(i,j);
       if(raw.indexOf('2')===-1) throw new Error('小数点前后要有 2');
       if(raw.charAt(raw.length-1)==='.') throw new Error('小数点后面要有 2');
       var v=Number(raw);
-      out.push({k:'num',v:v,twos:(raw.match(/2/g)||[]).length}); i=j; continue;
+      out.push({k:'num',v:v,twos:twos}); i=j; continue;
     }
     if('+-*/^()!'.indexOf(c)!==-1){ out.push({k:c}); i+=c.length; continue; }
     throw new Error('不允许的字符：U+'+cp.toString(16).toUpperCase().padStart(4,'0'));
@@ -121,7 +122,7 @@ function parseValue(tokens){
     if(t.k==='num'){ p++; return t.v; }
     if(t.k==='('){
       p++;
-      if(++parenDepth>MAX_DEPTH) throw new Error('表达式嵌套太深，简化一下再试');
+      if(++parenDepth>MAX_DEPTH) throw new Error(DEEP_MSG);
       var v=add(); parenDepth--;
       if(!eat(')')) throw new Error('缺少右括号');
       return v;
@@ -132,7 +133,7 @@ function parseValue(tokens){
   function power(){
     var b=postfix();
     if(eat('^')){
-      if(++powDepth>MAX_DEPTH) throw new Error('表达式嵌套太深，简化一下再试');
+      if(++powDepth>MAX_DEPTH) throw new Error(DEEP_MSG);
       var e=unary();
       powDepth--;
       if(b===0&&e===0) throw new Error('这个表达式没有实数结果');
@@ -145,7 +146,7 @@ function parseValue(tokens){
     return b;
   }
   function unary(){
-    if(eat('-')){ if(++unaryDepth>MAX_DEPTH) throw new Error('表达式嵌套太深，简化一下再试'); var v=-unary(); unaryDepth--; return v; }
+    if(eat('-')){ if(++unaryDepth>MAX_DEPTH) throw new Error(DEEP_MSG); var v=-unary(); unaryDepth--; return v; }
     return power();
   }
   function mul(){
@@ -167,8 +168,9 @@ function parseValue(tokens){
 }
 
 var MAX_EXPR_LEN=256, MAX_RAW_LEN=4096, TWOS_REQUIRED=4, MAX_DEPTH=200, MAX_FACTORIAL=20;
+var DEEP_MSG='表达式嵌套太深，简化一下再试';
 function tooLongMsg(){ return '表达式太长，最多 '+MAX_EXPR_LEN+' 个字符'; }
-function parseErrMsg(e){ return (e instanceof RangeError||/stack|recursion/i.test(String(e&&e.message)))?'表达式嵌套太深，简化一下再试':e.message; }
+function parseErrMsg(e){ return (e instanceof RangeError||/stack|recursion/i.test(String(e&&e.message)))?DEEP_MSG:e.message; }
 function evaluate(src, target){
   if(src.length>MAX_EXPR_LEN) return {ok:false,msg:tooLongMsg()};
   if(!Number.isFinite(target)) return {ok:false,msg:'目标无效'};
@@ -207,11 +209,13 @@ function statCount(v){
 var STORAGE_WARN='本地存储不可用，本局进度不会保存。';
 function saveStats(){
   try{
+    var disk=loadStats();
+    stats.best=Math.max(stats.best,disk.best);
+    stats.solved=Math.max(stats.solved,disk.solved);
     localStorage.setItem('neon-four2-stats',JSON.stringify(stats));
     if($('hintbox').textContent===STORAGE_WARN) $('hintbox').textContent='';
-    return true;
   }
-  catch(e){ $('hintbox').textContent=STORAGE_WARN; return false; }
+  catch(e){ $('hintbox').textContent=STORAGE_WARN; }
 }
 function renderTarget(){ $('target').textContent=String(target); }
 function renderStats(){
@@ -276,7 +280,13 @@ $('expr').addEventListener('keydown',function(e){
 });
 if(typeof window!=='undefined'&&window.addEventListener){
   window.addEventListener('storage',function(e){
-    if(e&&e.key==='neon-four2-stats'){ stats=loadStats(); render(); }
+    if(!e) return;
+    if(e.key===null){ stats=loadStats(); render(); return; }
+    if(e.key!=='neon-four2-stats') return;
+    var disk=loadStats();
+    stats.best=Math.max(stats.best,disk.best);
+    stats.solved=Math.max(stats.solved,disk.solved);
+    render();
   });
 }
 newRound();
