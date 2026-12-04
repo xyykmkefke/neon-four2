@@ -94,7 +94,6 @@ function tokenize(src){
         j++;
       }
       var raw=src.slice(i,j);
-      if(raw.indexOf('2')===-1) throw new Error('小数点前后要有 2');
       if(raw.charAt(raw.length-1)==='.') throw new Error('小数点后面要有 2');
       var v=Number(raw);
       out.push({k:'num',v:v,twos:twos}); i=j; continue;
@@ -108,7 +107,7 @@ function tokenize(src){
 function fact(n){
   if(!Number.isFinite(n)) throw new Error('结果太大，无法表示');
   var m=Math.round(n);
-  if(Math.abs(n-m)>1e-9*Math.max(1,Math.abs(n))) throw new Error('阶乘只支持 0 到 '+MAX_FACTORIAL+' 的整数');
+  if(Math.abs(n-m)>EPS*Math.max(1,Math.abs(n))) throw new Error('阶乘只支持 0 到 '+MAX_FACTORIAL+' 的整数');
   if(m<0||m>MAX_FACTORIAL) throw new Error('阶乘只支持 0 到 '+MAX_FACTORIAL+' 的整数');
   var r=1; for(var k=2;k<=m;k++) r*=k; return r;
 }
@@ -167,7 +166,8 @@ function parseValue(tokens){
   return value;
 }
 
-var MAX_EXPR_LEN=256, MAX_RAW_LEN=4096, TWOS_REQUIRED=4, MAX_DEPTH=200, MAX_FACTORIAL=20;
+var MAX_EXPR_LEN=256, MAX_RAW_LEN=4096, TWOS_REQUIRED=4, MAX_DEPTH=200, MAX_FACTORIAL=20, EPS=1e-9;
+function close(a,b){ return Math.abs(a-b)<=EPS*Math.max(1,Math.abs(a),Math.abs(b)); }
 var DEEP_MSG='表达式嵌套太深，简化一下再试';
 function tooLongMsg(){ return '表达式太长，最多 '+MAX_EXPR_LEN+' 个字符'; }
 function parseErrMsg(e){ return (e instanceof RangeError||/stack|recursion/i.test(String(e&&e.message)))?DEEP_MSG:e.message; }
@@ -183,7 +183,7 @@ function evaluate(src, target){
   var v;
   try{ v=parseValue(tokens); }
   catch(e){ return {ok:false,msg:parseErrMsg(e)}; }
-  if(!(Math.abs(v-target)<=1e-9*Math.max(1,Math.abs(v),Math.abs(target)))) return {ok:false,value:v,msg:'算出来是 '+fmtNum(v)+'，不是 '+target};
+  if(!close(v,target)) return {ok:false,value:v,msg:'算出来是 '+fmtNum(v)+'，不是 '+target};
   return {ok:true,value:v,msg:'正确！'};
 }
 function fmtNum(v){ return String(Number(v.toPrecision(12))); }
@@ -239,7 +239,7 @@ function newRound(){
   target=pickTarget(target);
   roundSolved=false;
   $('expr').value='';
-  if($('hintbox').textContent!==STORAGE_WARN) $('hintbox').textContent='';
+  $('hintbox').textContent=saveFailed?STORAGE_WARN:'';
   $('result').className='result';
   $('result').textContent='输入表达式，按 Enter 或点「检验」。';
   render();
@@ -261,6 +261,7 @@ function submit(){
       return;
     }
     roundSolved=true;
+    mergeProgress(loadStats());
     var cap=Number.MAX_SAFE_INTEGER-1;
     stats.streak=Math.min(stats.streak+1,cap); stats.solved=Math.min(stats.solved+1,cap);
     if(stats.streak>stats.best) stats.best=stats.streak;
@@ -273,7 +274,7 @@ function submit(){
 }
 $('go').addEventListener('click',submit);
 $('hint').addEventListener('click',function(){
-  $('hintbox').textContent='一个可行解：'+SOLUTIONS[target]+'　（自己敲一遍才算过关）';
+  $('hintbox').textContent='一个可行解：'+SOLUTIONS[target]+'　（自己敲一遍才算过关）'+(saveFailed?'　本地存储不可用，本局进度不会保存。':'');
 });
 $('next').addEventListener('click',newRound);
 var composing=false;

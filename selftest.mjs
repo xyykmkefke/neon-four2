@@ -552,6 +552,17 @@ for (const [raw, want, label] of [
 }
 
 {
+  const { api, els } = loadApp(undefined, true);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  emit(els.hint, 'click', {});
+  const hinted = els.hintbox.textContent;
+  emit(els.next, 'click', {});
+  ok('storage warning survives hint and next', /不会保存/.test(hinted) && /不会保存/.test(els.hintbox.textContent), JSON.stringify([hinted, els.hintbox.textContent]));
+}
+
+{
   let handler = null;
   const win = { addEventListener(type, fn) { if (type === 'storage') handler = fn; } };
   const { els, store } = loadApp(undefined, false, win);
@@ -623,6 +634,17 @@ for (const [raw, want, label] of [
   shared['neon-four2-stats'] = '{"streak":1,"best":5,"solved":5}';
   a.els.expr.value = '2+2+2+2'; a.api.submit();
   ok('resubmit refreshes merged stats', a.els.best.textContent === '5' && a.els.solved.textContent === '5', JSON.stringify({ b: a.els.best.textContent, d: a.els.solved.textContent }));
+}
+
+{
+  const shared = {};
+  const b = loadApp(undefined, false, undefined, shared);
+  const a = loadApp(undefined, false, undefined, shared);
+  a.api.setTarget(8); a.els.expr.value = '2+2+2+2'; a.api.submit();
+  a.api.newRound(); a.api.setTarget(8); a.els.expr.value = '2+2+2+2'; a.api.submit();
+  b.api.setTarget(8); b.els.expr.value = '2+2+2+2'; b.api.submit();
+  const disk = JSON.parse(shared['neon-four2-stats']);
+  ok('concurrent solve does not lose its increment', disk.solved === 3 && disk.best >= 2, JSON.stringify(disk));
 }
 
 {
