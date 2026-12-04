@@ -47,7 +47,7 @@ if (/<\/script[\s/>]/i.test(scriptBody)) {
   console.error('FAIL: script body must not contain a script end tag');
   process.exit(1);
 }
-const htmlNoScript = html.slice(0, scriptOpen) + html.slice(scriptClose);
+const htmlNoScript = html.slice(0, html.indexOf('>', scriptOpen) + 1) + html.slice(scriptClose);
 const gap1 = scriptBody.slice(0, scriptBody.indexOf('// --- CORE START ---'));
 const gap2 = scriptBody.slice(scriptBody.indexOf('// --- CORE END ---') + '// --- CORE END ---'.length, scriptBody.indexOf('// --- APP START ---'));
 const gap3 = scriptBody.slice(scriptBody.indexOf('// --- APP END ---') + '// --- APP END ---'.length);
@@ -56,7 +56,9 @@ if (![gap1, gap2, gap3].every((g) => /^\s*$/.test(g))) {
   process.exit(1);
 }
 
-const SINK_RE = /\beval\s*\(|\bFunction\b|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|\bsetAttribute\s*\(|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\bnew\s+(?:Audio|Image|SharedWorker)\s*\(|\b(?:process|require|module|globalThis)\b|\b(?:globalThis|window|self)\s*\[\s*['"](?:eval|Function|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts|constructor|process)['"]\s*\]|\[\s*['"](?:write|sendBeacon|src|href|setItem)['"]\s*\]|\blocation\s*(?:\.\s*href)?\s*=[^=]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts)\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/;
+const SINK_RE = /\beval\s*\(|\bFunction\b|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|\bsetAttribute\s*\(|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\bnew\s+(?:Audio|Image|SharedWorker|RTCPeerConnection)\s*\(|\.\s*constructor\b|\.\s*(?:src|srcset|poster|data|href)\s*=|document\.cookie|\bcreateElement\s*\(|\bserviceWorker\b|\b(?:process|require|module|globalThis)\b|\b(?:globalThis|window|self)\s*\[\s*['"](?:eval|Function|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts|constructor|process)['"]\s*\]|\[\s*['"](?:write|sendBeacon|src|href|setItem)['"]\s*\]|\blocation\s*(?:\.\s*href)?\s*=[^=]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts)\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/;
+const INLINE_HANDLER_RE = /\bon[a-z]+\s*=/i;
+const JS_URL_RE = /javascript\s*:/i;
 if (SINK_RE.test(core) || SINK_RE.test(appBody)) {
   console.error('FAIL: unsafe API in page script (checked before execution)');
   process.exit(1);
@@ -65,7 +67,7 @@ if (SINK_RE.test(core) || SINK_RE.test(appBody)) {
 const makeCtx = (extra) => createContext({ ...extra }, { codeGeneration: { strings: false, wasm: false } });
 const coreCtx = makeCtx({});
 try {
-  runInContext(core, coreCtx);
+  runInContext(core, coreCtx, { timeout: 2000 });
 } catch (e) {
   console.error('FAIL: core script failed to load: ' + e.message);
   process.exit(1);
@@ -119,6 +121,7 @@ ok('incomplete expression rejected', (() => {
 })());
 ok('unbalanced parens rejected', rejects('(2+2+2+2', 8, /右括号/));
 ok('trailing token rejected', rejects('2+2+2+2)', 8, /多余的符号/));
+ok('missing operand after operator rejected', rejects('2*+2+2+2', 8, /这里需要数字/));
 ok('division by zero rejected', rejects('2/(2-2)+2', 2, /不能除以 0/));
 ok('wrong value rejected with computed value', rejects('2+2+2+2', 9, /算出来是 8/));
 ok('factorial argument > 20 rejected', (() => {
@@ -257,7 +260,7 @@ function loadApp(statsRaw, failSave, win, sharedStore, failGet, rngSeq) {
       ;({ submit: submit, newRound: newRound,
            getStats: function(){ return { streak: stats.streak, best: stats.best, solved: stats.solved }; },
            getTarget: function(){ return target; },
-           setTarget: function(t){ target = t; } });`, appCtx);
+           setTarget: function(t){ target = t; } });`, appCtx, { timeout: 2000 });
   } catch (e) {
     console.error('FAIL: app script failed to load: ' + e.message);
     process.exit(1);
@@ -517,6 +520,27 @@ for (const [raw, want, label] of [
 }
 
 {
+  const { api, els } = loadApp();
+  api.setTarget(8);
+  els.expr.value = ' \t';
+  api.submit();
+  ok('empty input is rejected', api.getStats().solved === 0 && /先写点什么吧/.test(els.result.textContent), els.result.textContent);
+}
+
+{
+  const { api, els } = loadApp();
+  api.setTarget(8);
+  els.expr.value = ' '.repeat(4089) + '2+2+2+2';
+  api.submit();
+  ok('raw exactly 4096 accepted', api.getStats().solved === 1, JSON.stringify(api.getStats()));
+  api.newRound();
+  api.setTarget(9);
+  els.expr.value = ' '.repeat(4090) + '2+2+2+2';
+  api.submit();
+  ok('raw 4097 rejected', api.getStats().solved === 1 && /输入过长/.test(els.result.textContent), els.result.textContent);
+}
+
+{
   const { api, els } = loadApp(undefined, true);
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
@@ -579,6 +603,9 @@ for (const [raw, want, label] of [
   ok('unrelated storage keys are ignored', els.solved.textContent === '5', els.solved.textContent);
   handler({ key: 'neon-four2-stats' });
   ok('matching storage key merges again', els.best.textContent === '9' && els.solved.textContent === '9', JSON.stringify({ b: els.best.textContent, d: els.solved.textContent }));
+  ok('null storage event is ignored', (() => {
+    try { handler(); handler(null); return els.solved.textContent === '9'; } catch (e) { return false; }
+  })());
 }
 
 {
@@ -698,13 +725,13 @@ console.log('--- 6. page safety & docs consistency ---');
   ok('page has no external elements', !/<(?:link|img|iframe|audio|video|source|track|embed|object|base|svg|use|image)\b/i.test(htmlNoScript) && !/<script\b[^>]*\bsrc\s*=/i.test(htmlNoScript));
   ok('page has no resource attributes', !/<[^>]+\s(?:src|srcset|poster|data|background|action|formaction|srcdoc|ping|href|xlink:href|cite|manifest)\s*=/i.test(htmlNoScript));
   ok('page has no CSS fetch functions', !/url\s*\(|image-set\s*\(|cross-fade\s*\(/i.test(htmlNoScript));
-  ok('page has no inline handlers or script URLs', !/\bon[a-z]+\s*=/i.test(htmlNoScript) && !/javascript\s*:/i.test(htmlNoScript));
+  ok('page has no inline handlers or script URLs', !INLINE_HANDLER_RE.test(htmlNoScript) && !JS_URL_RE.test(htmlNoScript));
   ok('page has no encoded URL entities', !/&#(?:x[0-9a-f]+|\d+);/i.test(htmlNoScript));
   ok('page has no eval/sink/network APIs', !SINK_RE.test(html));
+  ok('sink detector catches representative payloads', SINK_RE.test('fetch("x")') && SINK_RE.test('location.href="x"') && SINK_RE.test('img.src="x"') && SINK_RE.test('globalThis["eval"]("1")') && SINK_RE.test('x.constructor("1")'));
   ok('script end-tag detector handles case/whitespace', /<\/script[\s/>]/i.test('x</script >') && /<\/script[\s/>]/i.test('</SCRIPT/>') && !/<\/script[\s/>]/i.test('</scriptx>'));
-  ok('inline-handler detector catches onclick/javascript:', /\bon[a-z]+\s*=/i.test('<button onclick="x()">') && /javascript\s*:/i.test('href="javascript:1"'));
+  ok('inline-handler detector catches onclick/javascript:', INLINE_HANDLER_RE.test('<button onclick="x()">') && JS_URL_RE.test('href="javascript:1"'));
   ok('resource detectors catch svg/base/image-set', /<(?:base|svg|use|image)\b/i.test('<svg><image href="x">') && /<[^>]+\s(?:href|xlink:href)\s*=/i.test('<a href="x">') && /image-set\s*\(/i.test('a{background:image-set("x" 1x)}'));
-  ok('page has no eval/sink/network APIs', !SINK_RE.test(html));
   ok('result area wraps long text', /\.result\{[^}]*overflow-wrap\s*:\s*anywhere/.test(html));
   const live = (id) => new RegExp('id="' + id + '"[^>]*(?:role="status"[^>]*aria-live="polite"|aria-live="polite"[^>]*role="status")').test(html);
   ok('target/hint/result are live status regions', live('target') && live('hintbox') && live('result'));
