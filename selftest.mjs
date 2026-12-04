@@ -43,8 +43,8 @@ if ((html.match(/<script\b/gi) || []).length !== 1) {
   process.exit(1);
 }
 const scriptBody = html.slice(html.indexOf('>', scriptOpen) + 1, scriptClose);
-if (/<\/script[\s/>]/i.test(scriptBody)) {
-  console.error('FAIL: script body must not contain a script end tag');
+if ((html.match(/<\/script[\s/>]/gi) || []).length !== 1) {
+  console.error('FAIL: page must contain exactly one script end tag');
   process.exit(1);
 }
 const htmlNoScript = html.slice(0, html.indexOf('>', scriptOpen) + 1) + html.slice(scriptClose);
@@ -498,7 +498,73 @@ for (const [raw, want, label] of [
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
   api.submit();
-  ok('getItem failure is recoverable on save', api.getStats().solved === 1, JSON.stringify(api.getStats()));
+  ok('read failure blocks scoring with a warning', api.getStats().solved === 0 && /不会保存/.test(els.result.textContent), els.result.textContent);
+}
+
+{
+  const shared = { 'neon-four2-stats': '{"streak":5,"best":5,"solved":5}' };
+  let reads = 0;
+  const failFirst = () => reads++ === 0;
+  const { api, els } = loadApp(undefined, false, undefined, shared, failFirst);
+  ok('startup read failure surfaces a warning', /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const disk = JSON.parse(shared['neon-four2-stats']);
+  ok('recovered read scores on top of disk', disk.solved === 6 && disk.best === 5, JSON.stringify(disk));
+  ok('recovered save clears the warning', !/不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+}
+
+{
+  const shared = { 'neon-four2-stats': 'not json' };
+  const { api, els } = loadApp(undefined, false, undefined, shared);
+  ok('corrupt record loads as zero without warning', api.getStats().solved === 0 && !/不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const disk = JSON.parse(shared['neon-four2-stats']);
+  ok('corrupt record is overwritten by a save', disk.solved === 1, JSON.stringify(disk));
+}
+
+{
+  const shared = {};
+  let reads = 0;
+  const failThird = () => reads++ >= 2;
+  const { api, els } = loadApp(undefined, false, undefined, shared, failThird);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  ok('null read on resubmit does not throw', /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+}
+
+{
+  const shared = { 'neon-four2-stats': '{"streak":5,"best":5,"solved":5}' };
+  const winStore = {};
+  let handler = null;
+  const win = { localStorage: winStore, addEventListener(type, fn) { if (type === 'storage') handler = fn; } };
+  const { api, els } = loadApp(undefined, false, win, shared);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  shared['neon-four2-stats'] = '{"streak":5,"best":5,"solved":5}';
+  handler({ key: null, storageArea: { other: true } });
+  ok('foreign storageArea events are ignored', api.getStats().streak === 6, JSON.stringify(api.getStats()));
+  delete shared['neon-four2-stats'];
+  handler({ key: null, storageArea: winStore });
+  ok('local storageArea clear resets stats', api.getStats().streak === 0 && els.streak.textContent === '0', JSON.stringify(api.getStats()));
+}
+
+{
+  let handler = null;
+  const win = { localStorage: {}, addEventListener(type, fn) { if (type === 'storage') handler = fn; } };
+  const { els } = loadApp(undefined, false, win, {}, () => true);
+  ok('read failure at load warns', /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+  let threw = false;
+  try { handler({ key: 'neon-four2-stats' }); handler({ key: null }); } catch (e) { threw = true; }
+  ok('storage events tolerate read failure', !threw && /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
 }
 
 {
@@ -757,7 +823,7 @@ console.log('--- 6. page safety & docs consistency ---');
   ok('README target list matches TARGETS', listedTargets.length === TARGETS.length && listedTargets.every((t, i) => t === TARGETS[i]), JSON.stringify(listedTargets));
   ok('page has no external references or refresh', !/@import|http-equiv\s*=\s*["']?refresh/i.test(htmlNoScript));
   ok('page has no external elements', !/<(?:link|img|iframe|audio|video|source|track|embed|object|base|svg|use|image)\b/i.test(htmlNoScript) && !/<script\b[^>]*\bsrc\s*=/i.test(htmlNoScript));
-  ok('page has no resource attributes', !/<[^>]+\s(?:src|srcset|poster|data|background|action|formaction|srcdoc|ping|href|xlink:href|cite|manifest)\s*=/i.test(htmlNoScript));
+  ok('page has no resource attributes', !/<[^>]*[\s/](?:src|srcset|poster|data|background|action|formaction|srcdoc|ping|href|xlink:href|cite|manifest)\s*=/i.test(htmlNoScript));
   ok('page has no CSS fetch functions', !/url\s*\(|image-set\s*\(|cross-fade\s*\(/i.test(htmlNoScript));
   ok('page has no inline handlers or script URLs', !INLINE_HANDLER_RE.test(htmlNoScript) && !JS_URL_RE.test(htmlNoScript));
   ok('page has no encoded URL entities', !/&#(?:x[0-9a-f]+|\d+);/i.test(htmlNoScript));
@@ -766,6 +832,7 @@ console.log('--- 6. page safety & docs consistency ---');
   ok('script end-tag detector handles case/whitespace', /<\/script[\s/>]/i.test('x</script >') && /<\/script[\s/>]/i.test('</SCRIPT/>') && !/<\/script[\s/>]/i.test('</scriptx>'));
   ok('inline-handler detector catches onclick/javascript:', INLINE_HANDLER_RE.test('<button onclick="x()">') && JS_URL_RE.test('href="javascript:1"'));
   ok('resource detectors catch svg/base/image-set', /<(?:base|svg|use|image)\b/i.test('<svg><image href="x">') && /<[^>]+\s(?:href|xlink:href)\s*=/i.test('<a href="x">') && /image-set\s*\(/i.test('a{background:image-set("x" 1x)}'));
+  ok('resource attribute detector handles slash separators', /<[^>]*[\s/](?:src|href)\s*=/i.test('<input/type=image/src=//evil>') && /<[^>]*[\s/](?:src|href)\s*=/i.test('<a href="x">'));
   ok('result area wraps long text', /\.result\{[^}]*overflow-wrap\s*:\s*anywhere/.test(html));
   const live = (id) => new RegExp('id="' + id + '"[^>]*(?:role="status"[^>]*aria-live="polite"|aria-live="polite"[^>]*role="status")').test(html);
   ok('target/hint/result are live status regions', live('target') && live('hintbox') && live('result'));
