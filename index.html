@@ -107,6 +107,7 @@ function tokenize(src){
 
 function fact(n){
   if(!Number.isFinite(n)) throw new Error('结果太大，无法表示');
+  if(n<0) throw new Error('阶乘只支持 0 到 '+MAX_FACTORIAL+' 的整数');
   var m=Math.round(n);
   if(Math.abs(n-m)>1e-9*Math.max(1,Math.abs(n))) throw new Error('阶乘只支持 0 到 '+MAX_FACTORIAL+' 的整数');
   if(m<0||m>MAX_FACTORIAL) throw new Error('阶乘只支持 0 到 '+MAX_FACTORIAL+' 的整数');

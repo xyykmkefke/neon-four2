@@ -32,6 +32,12 @@ if (!(scriptOpen !== -1 && scriptClose !== -1 && coreStart > scriptOpen && coreE
   process.exit(1);
 }
 
+const SINK_RE = /\beval\s*\(|\bFunction\s*\(|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|setAttribute\s*\(\s*['"]on|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts)\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/;
+if (SINK_RE.test(core) || SINK_RE.test(appBody)) {
+  console.error('FAIL: unsafe API in page script (checked before execution)');
+  process.exit(1);
+}
+
 let api;
 try {
   api = new Function(core + '\nreturn { evaluate, SOLUTIONS, TARGETS, tokenize, parseValue };')();
@@ -83,6 +89,7 @@ ok('incomplete expression rejected', (() => {
   return !r.ok && /不完整/.test(r.msg);
 })());
 ok('unbalanced parens rejected', rejects('(2+2+2+2', 8, /右括号/));
+ok('trailing token rejected', rejects('2+2+2+2)', 8, /多余的符号/));
 ok('division by zero rejected', rejects('2/(2-2)+2', 2, /不能除以 0/));
 ok('wrong value rejected with computed value', rejects('2+2+2+2', 9, /算出来是 8/));
 ok('factorial argument > 20 rejected', (() => {
@@ -106,6 +113,8 @@ ok('factorial rejects non-integer residue', (() => {
   const r = evaluate('(2.2+2*2)!', 720);
   return !r.ok && /阶乘/.test(r.msg);
 })());
+ok('factorial rejects negative values', rejects('((2-2)-2-2)!', 1, /阶乘/));
+ok('factorial rejects negative zero residue', rejects('(-(2^-222))!', 1, /阶乘/));
 ok('illegal astral char reported as codepoint', /U\+1F600/.test(evaluate('2+2+2+2\u{1F600}', 8).msg));
 ok('illegal NBSP reported as codepoint', /U\+00A0/.test(evaluate('2+2+2+2\u00A0', 8).msg));
 ok('0^0 is rejected', (() => {
@@ -582,7 +591,8 @@ console.log('--- 6. page safety & docs consistency ---');
   const listedTargets = listed ? listed.split('/').map((s) => Number(s.trim())) : [];
   ok('README target list matches TARGETS', listedTargets.length === TARGETS.length && listedTargets.every((t, i) => t === TARGETS[i]), JSON.stringify(listedTargets));
   ok('page has no external references or refresh', !/\b(?:src|href|srcset|poster|data|cite|ping|background|action|formaction|manifest|srcdoc)\s*=\s*["']?\s*(?:https?:)?\/\//i.test(html) && !/@import|http-equiv\s*=\s*["']?refresh/i.test(html) && !/url\(\s*['"]?(?:https?:|\/\/)/i.test(html));
-  ok('page has no eval/sink/network APIs', !/\beval\s*\(|\bFunction\s*\(|new Function\s*\(|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|setAttribute\s*\(\s*['"]on|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts)\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/.test(html));
+  ok('page has no external elements', !/<(?:link|img|iframe)\b/i.test(html) && !/<script\b[^>]*\bsrc\s*=/i.test(html));
+  ok('page has no eval/sink/network APIs', !SINK_RE.test(html));
   ok('result area wraps long text', /\.result\{[^}]*overflow-wrap\s*:\s*anywhere/.test(html));
   const live = (id) => new RegExp('id="' + id + '"[^>]*(?:role="status"[^>]*aria-live="polite"|aria-live="polite"[^>]*role="status")').test(html);
   ok('target/hint/result are live status regions', live('target') && live('hintbox') && live('result'));
