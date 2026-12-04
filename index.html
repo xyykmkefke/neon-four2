@@ -107,7 +107,6 @@ function tokenize(src){
 
 function fact(n){
   if(!Number.isFinite(n)) throw new Error('结果太大，无法表示');
-  if(n<0) throw new Error('阶乘只支持 0 到 '+MAX_FACTORIAL+' 的整数');
   var m=Math.round(n);
   if(Math.abs(n-m)>1e-9*Math.max(1,Math.abs(n))) throw new Error('阶乘只支持 0 到 '+MAX_FACTORIAL+' 的整数');
   if(m<0||m>MAX_FACTORIAL) throw new Error('阶乘只支持 0 到 '+MAX_FACTORIAL+' 的整数');
@@ -192,13 +191,14 @@ function fmtNum(v){ return String(Number(v.toPrecision(12))); }
 // --- APP START ---
 
 var $=function(id){ return document.getElementById(id); };
+var STORAGE_KEY='neon-four2-stats';
 var stats=loadStats();
 var target=null;
 var roundSolved=false;
 
 function loadStats(){
   try{
-    var s=JSON.parse(localStorage.getItem('neon-four2-stats')||'{}');
+    var s=JSON.parse(localStorage.getItem(STORAGE_KEY)||'{}');
     var streak=statCount(s.streak),best=Math.max(statCount(s.best),streak);
     var solved=Math.max(statCount(s.solved),streak);
     return {streak:streak,best:Math.min(best,solved),solved:solved};
@@ -208,15 +208,19 @@ function statCount(v){
   return typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER?v:0;
 }
 var STORAGE_WARN='本地存储不可用，本局进度不会保存。';
+var saveFailed=false;
+function mergeProgress(disk){
+  stats.best=Math.max(stats.best,disk.best);
+  stats.solved=Math.max(stats.solved,disk.solved);
+}
 function saveStats(){
   try{
-    var disk=loadStats();
-    stats.best=Math.max(stats.best,disk.best);
-    stats.solved=Math.max(stats.solved,disk.solved);
-    localStorage.setItem('neon-four2-stats',JSON.stringify(stats));
+    mergeProgress(loadStats());
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(stats));
+    saveFailed=false;
     if($('hintbox').textContent===STORAGE_WARN) $('hintbox').textContent='';
   }
-  catch(e){ $('hintbox').textContent=STORAGE_WARN; }
+  catch(e){ saveFailed=true; $('hintbox').textContent=STORAGE_WARN; }
 }
 function renderTarget(){ $('target').textContent=String(target); }
 function renderStats(){
@@ -251,7 +255,8 @@ function submit(){
   $('result').className='result '+(r.ok?'ok':'bad');
   if(r.ok){
     if(roundSolved){
-      saveStats();
+      if(saveFailed) saveStats(); else mergeProgress(loadStats());
+      renderStats();
       $('result').textContent='✓ 正确！'+raw+' = '+target+'　这题已经计过分了，点「换一题」继续。';
       return;
     }
@@ -282,12 +287,9 @@ $('expr').addEventListener('keydown',function(e){
 if(typeof window!=='undefined'&&window.addEventListener){
   window.addEventListener('storage',function(e){
     if(!e) return;
-    if(e.key===null){ stats=loadStats(); render(); return; }
-    if(e.key!=='neon-four2-stats') return;
-    var disk=loadStats();
-    stats.best=Math.max(stats.best,disk.best);
-    stats.solved=Math.max(stats.solved,disk.solved);
-    render();
+    if(e.key===null||(e.key===STORAGE_KEY&&e.newValue===null)){ stats=loadStats(); roundSolved=false; render(); return; }
+    if(e.key!==STORAGE_KEY) return;
+    mergeProgress(loadStats()); render();
   });
 }
 newRound();

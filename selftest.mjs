@@ -114,7 +114,14 @@ ok('factorial rejects non-integer residue', (() => {
   return !r.ok && /阶乘/.test(r.msg);
 })());
 ok('factorial rejects negative values', rejects('((2-2)-2-2)!', 1, /阶乘/));
-ok('factorial rejects negative zero residue', rejects('(-(2^-222))!', 1, /阶乘/));
+ok('factorial snaps negative residue', (() => {
+  const r = evaluate('(-(2^-222))!', 1);
+  return r.ok && r.value === 1;
+})());
+ok('factorial snaps symmetric negative residue', (() => {
+  const r = evaluate('((2-2.2)+.2)!', 1);
+  return r.ok && r.value === 1;
+})());
 ok('illegal astral char reported as codepoint', /U\+1F600/.test(evaluate('2+2+2+2\u{1F600}', 8).msg));
 ok('illegal NBSP reported as codepoint', /U\+00A0/.test(evaluate('2+2+2+2\u00A0', 8).msg));
 ok('0^0 is rejected', (() => {
@@ -525,12 +532,38 @@ for (const [raw, want, label] of [
   let handlerB = null;
   const winB = { addEventListener(type, fn) { if (type === 'storage') handlerB = fn; } };
   const b = loadApp(undefined, false, winB, shared);
+  b.api.setTarget(8); b.els.expr.value = '2+2+2+2'; b.api.submit();
   delete shared['neon-four2-stats'];
   handlerB({ key: null });
   ok('clear event resets stats', b.api.getStats().streak === 0 && b.els.streak.textContent === '0', JSON.stringify(b.api.getStats()));
+  b.els.expr.value = '2+2+2+2'; b.api.submit();
+  const raw = shared['neon-four2-stats'];
+  const disk = raw ? JSON.parse(raw) : null;
+  ok('cleared stats are not resurrected', Boolean(disk) && disk.solved === 1 && disk.best === 1, JSON.stringify(disk));
+}
+
+{
+  const shared = {};
+  let handler = null;
+  const win = { addEventListener(type, fn) { if (type === 'storage') handler = fn; } };
+  const b = loadApp(undefined, false, win, shared);
   b.api.setTarget(8); b.els.expr.value = '2+2+2+2'; b.api.submit();
-  const disk = JSON.parse(shared['neon-four2-stats']);
-  ok('cleared stats are not resurrected', disk.solved === 1 && disk.best === 1, JSON.stringify(disk));
+  delete shared['neon-four2-stats'];
+  handler({ key: 'neon-four2-stats', newValue: null });
+  ok('removeItem resets stats', b.api.getStats().solved === 0, JSON.stringify(b.api.getStats()));
+  b.els.expr.value = '2+2+2+2'; b.api.submit();
+  const raw = shared['neon-four2-stats'];
+  const disk = raw ? JSON.parse(raw) : null;
+  ok('removed record is not resurrected', Boolean(disk) && disk.solved === 1 && disk.best === 1, JSON.stringify(disk));
+}
+
+{
+  const shared = {};
+  const a = loadApp(undefined, false, undefined, shared);
+  a.api.setTarget(8); a.els.expr.value = '2+2+2+2'; a.api.submit();
+  shared['neon-four2-stats'] = '{"streak":1,"best":5,"solved":5}';
+  a.els.expr.value = '2+2+2+2'; a.api.submit();
+  ok('resubmit refreshes merged stats', a.els.best.textContent === '5' && a.els.solved.textContent === '5', JSON.stringify({ b: a.els.best.textContent, d: a.els.solved.textContent }));
 }
 
 {
