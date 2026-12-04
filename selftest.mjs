@@ -23,6 +23,9 @@ if (appParts.length !== 2) { console.error('FAIL: APP START marker must appear o
 const appRest = appParts[1].split('// --- APP END ---');
 if (appRest.length !== 2 || !appRest[0].trim()) { console.error('FAIL: APP END marker must appear once after APP START'); process.exit(1); }
 const appBody = appRest[0];
+const KEY = (appBody.match(/STORAGE_KEY='([^']+)'/) || [])[1];
+const EPS_TEST = Number((core.match(/EPS=([0-9.eE+-]+)/) || [])[1]);
+if (!KEY || !Number.isFinite(EPS_TEST)) { console.error('FAIL: cannot read STORAGE_KEY/EPS from app'); process.exit(1); }
 
 const mk = (s) => html.indexOf(s);
 const scriptOpen = html.search(/<script\b/i);
@@ -56,9 +59,12 @@ if (![gap1, gap2, gap3].every((g) => /^\s*$/.test(g))) {
   process.exit(1);
 }
 
-const SINK_RE = /\beval\s*\(|\bFunction\b|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|\bsetAttribute\s*\(|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\bnew\s+(?:Audio|Image|SharedWorker|RTCPeerConnection)\s*\(|\.\s*constructor\b|\.\s*(?:src|srcset|poster|data|href)\s*=|document\.cookie|\bcreateElement\s*\(|\bserviceWorker\b|\b(?:process|require|module|globalThis)\b|\b(?:globalThis|window|self)\s*\[\s*['"](?:eval|Function|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts|constructor|process)['"]\s*\]|\[\s*['"](?:write|sendBeacon|src|href|setItem)['"]\s*\]|\blocation\s*(?:\.\s*href)?\s*=[^=]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts)\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/;
+const SINK_RE = /\beval\s*\(|\bFunction\b|innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write\s*\(|\bsetAttribute\s*\(|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\bnew\s+(?:Audio|Image|SharedWorker|RTCPeerConnection|WebTransport|BroadcastChannel)\s*\(|\.\s*constructor\b|\.\s*(?:src|srcset|poster|data|href)\s*=|document\.cookie|\bcreateElement\s*\(|\bserviceWorker\b|\b(?:process|require|module|globalThis)\b|\b(?:globalThis|window|self)\s*\[\s*['"](?:eval|Function|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts|constructor|process)['"]\s*\]|\[\s*['"](?:write|sendBeacon|src|href|setItem)['"]\s*\]|\blocation\s*(?:\.\s*href)?\s*=[^=]|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker|importScripts|WebTransport|BroadcastChannel)\s*\(|import\s*\(|window\.open\s*\(|location\.(?:assign|replace)\s*\(/;
 const INLINE_HANDLER_RE = /\bon[a-z]+\s*=/i;
 const JS_URL_RE = /javascript\s*:/i;
+const ELEM_RE = /<(?:link|img|iframe|audio|video|source|track|embed|object|base|svg|use|image)\b/i;
+const ATTR_RE = /<[^>]*[\s/](?:src|srcset|poster|data|background|action|formaction|srcdoc|ping|href|xlink:href|cite|manifest)\s*=/i;
+const CSS_RE = /url\s*\(|image-set\s*\(|cross-fade\s*\(/i;
 if (SINK_RE.test(core) || SINK_RE.test(appBody)) {
   console.error('FAIL: unsafe API in page script (checked before execution)');
   process.exit(1);
@@ -84,7 +90,7 @@ function ok(name, cond, detail) {
   else { fail++; console.log('  FAIL  ' + name + (detail ? '  -> ' + detail : '')); }
 }
 function eq(name, actual, expected) {
-  ok(name, Math.abs(actual - expected) < 1e-9, 'got ' + actual + ', want ' + expected);
+  ok(name, Math.abs(actual - expected) < EPS_TEST, 'got ' + actual + ', want ' + expected);
 }
 function rejects(src, target, re) {
   const r = evaluate(src, target);
@@ -97,7 +103,7 @@ for (const t of TARGETS) {
   const twos = (expr.match(/2/g) || []).length;
   const r = evaluate(expr, t);
   ok(`target ${String(t).padStart(3)} : ${expr.padEnd(14)} twos=4 value=${t}`,
-     twos === 4 && r.ok && Math.abs(r.value - t) < 1e-9,
+     twos === 4 && r.ok && Math.abs(r.value - t) < EPS_TEST,
      JSON.stringify(r));
 }
 
@@ -244,7 +250,7 @@ function loadApp(statsRaw, failSave, win, sharedStore, failGet, rngSeq) {
   };
   const document = { getElementById(id) { if (!els[id]) throw new Error('unknown id: ' + id); return els[id]; } };
   const store = sharedStore || {};
-  if (statsRaw !== undefined) store['neon-four2-stats'] = statsRaw;
+  if (statsRaw !== undefined) store[KEY] = statsRaw;
   const localStorage = {
     getItem(k) { if (typeof failGet === 'function' ? failGet() : failGet) throw new Error('denied'); return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
     setItem(k, v) { if (typeof failSave === 'function' ? failSave() : failSave) throw new Error('denied'); store[k] = String(v); },
@@ -467,7 +473,7 @@ for (const [raw, want, label] of [
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
   api.submit();
-  const raw = store['neon-four2-stats'];
+  const raw = store[KEY];
   const saved = raw ? JSON.parse(raw) : null;
   ok('saveStats writes current stats', Boolean(saved) && saved.streak === 1 && saved.best === 1 && saved.solved === 1, raw);
   const reloaded = loadApp(raw).api.getStats();
@@ -477,7 +483,7 @@ for (const [raw, want, label] of [
   api.setTarget(9);
   els.expr.value = '2+2+2+2';
   api.submit();
-  const rawWrong = store['neon-four2-stats'];
+  const rawWrong = store[KEY];
   const savedWrong = rawWrong ? JSON.parse(rawWrong) : null;
   ok('saveStats persists a streak reset', Boolean(savedWrong) && savedWrong.streak === 0 && savedWrong.best === 1, rawWrong);
   const reloadedWrong = loadApp(rawWrong).api.getStats();
@@ -502,7 +508,7 @@ for (const [raw, want, label] of [
 }
 
 {
-  const shared = { 'neon-four2-stats': '{"streak":5,"best":5,"solved":5}' };
+  const shared = { [KEY]: '{"streak":5,"best":5,"solved":5}' };
   let reads = 0;
   const failFirst = () => reads++ === 0;
   const { api, els } = loadApp(undefined, false, undefined, shared, failFirst);
@@ -510,30 +516,32 @@ for (const [raw, want, label] of [
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
   api.submit();
-  const disk = JSON.parse(shared['neon-four2-stats']);
-  ok('recovered read scores on top of disk', disk.solved === 6 && disk.best === 5, JSON.stringify(disk));
+  const disk = JSON.parse(shared[KEY]);
+  ok('recovered read scores on top of disk', disk.solved === 6 && disk.best === 6 && disk.streak === 6, JSON.stringify(disk));
   ok('recovered save clears the warning', !/不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
 }
 
 {
-  const shared = { 'neon-four2-stats': 'not json' };
+  const shared = { [KEY]: 'not json' };
   const { api, els } = loadApp(undefined, false, undefined, shared);
   ok('corrupt record loads as zero without warning', api.getStats().solved === 0 && !/不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
   api.submit();
-  const disk = JSON.parse(shared['neon-four2-stats']);
+  const disk = JSON.parse(shared[KEY]);
   ok('corrupt record is overwritten by a save', disk.solved === 1, JSON.stringify(disk));
 }
 
 {
   const shared = {};
-  let reads = 0;
-  const failThird = () => reads++ >= 2;
-  const { api, els } = loadApp(undefined, false, undefined, shared, failThird);
+  let failOn = false;
+  const failWhen = () => failOn;
+  const { api, els } = loadApp(undefined, false, undefined, shared, failWhen);
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
   api.submit();
+  ok('first solve scores before the forced failure', api.getStats().solved === 1, JSON.stringify(api.getStats()));
+  failOn = true;
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
   api.submit();
@@ -541,7 +549,7 @@ for (const [raw, want, label] of [
 }
 
 {
-  const shared = { 'neon-four2-stats': '{"streak":5,"best":5,"solved":5}' };
+  const shared = { [KEY]: '{"streak":5,"best":5,"solved":5}' };
   const winStore = {};
   let handler = null;
   const win = { localStorage: winStore, addEventListener(type, fn) { if (type === 'storage') handler = fn; } };
@@ -549,22 +557,25 @@ for (const [raw, want, label] of [
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
   api.submit();
-  shared['neon-four2-stats'] = '{"streak":5,"best":5,"solved":5}';
+  shared[KEY] = '{"streak":5,"best":5,"solved":5}';
   handler({ key: null, storageArea: { other: true } });
   ok('foreign storageArea events are ignored', api.getStats().streak === 6, JSON.stringify(api.getStats()));
-  delete shared['neon-four2-stats'];
+  delete shared[KEY];
   handler({ key: null, storageArea: winStore });
   ok('local storageArea clear resets stats', api.getStats().streak === 0 && els.streak.textContent === '0', JSON.stringify(api.getStats()));
 }
 
 {
   let handler = null;
+  let reads = 0;
   const win = { localStorage: {}, addEventListener(type, fn) { if (type === 'storage') handler = fn; } };
-  const { els } = loadApp(undefined, false, win, {}, () => true);
-  ok('read failure at load warns', /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+  const { api, els } = loadApp(undefined, false, win, { [KEY]: '{"streak":1,"best":1,"solved":1}' }, () => reads++ >= 1);
+  ok('no warning before the event failure', !/不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
   let threw = false;
-  try { handler({ key: 'neon-four2-stats' }); handler({ key: null }); } catch (e) { threw = true; }
-  ok('storage events tolerate read failure', !threw && /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+  try { handler({ key: KEY }); } catch (e) { threw = true; }
+  ok('storage event read failure warns', !threw && /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+  api.newRound();
+  ok('event failure survives newRound', /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
 }
 
 {
@@ -576,17 +587,33 @@ for (const [raw, want, label] of [
   api.submit();
   emit(els.hint, 'click', {});
   api.submit();
-  ok('warning is cleared after a successful retry', !/不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+  ok('warning is cleared after a successful retry', !/不会保存/.test(els.hintbox.textContent) && /可行解/.test(els.hintbox.textContent), els.hintbox.textContent);
 }
 
 {
-  const shared = { 'neon-four2-stats': '{"streak":5,"best":5,"solved":5}' };
+  const shared = {};
+  let failOnce = true;
+  const failFirstSave = () => { const f = failOnce; failOnce = false; return f; };
+  const { api, els } = loadApp(undefined, failFirstSave, undefined, shared);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  shared[KEY] = '{"streak":5,"best":5,"solved":5}';
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const disk = JSON.parse(shared[KEY]);
+  ok('resubmit merges disk before retrying save', disk.best === 5 && disk.solved === 5, JSON.stringify(disk));
+}
+
+{
+  const shared = { [KEY]: '{"streak":5,"best":5,"solved":5}' };
   const { api, els } = loadApp(undefined, false, undefined, shared, true);
   ok('read failure surfaces a warning', /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
   api.submit();
-  const disk = JSON.parse(shared['neon-four2-stats']);
+  const disk = JSON.parse(shared[KEY]);
   ok('read failure does not overwrite disk', disk.solved === 5 && disk.best === 5, JSON.stringify(disk));
 }
 
@@ -660,9 +687,9 @@ for (const [raw, want, label] of [
   api.setTarget(8);
   els.expr.value = '2+2+2+2';
   api.submit();
-  const firstRaw = store['neon-four2-stats'];
+  const firstRaw = store[KEY];
   api.submit();
-  const saved = store['neon-four2-stats'] ? JSON.parse(store['neon-four2-stats']) : null;
+  const saved = store[KEY] ? JSON.parse(store[KEY]) : null;
   ok('resubmit retries a failed save', firstRaw === undefined && Boolean(saved) && saved.solved === 1 && saved.streak === 1 && els.hintbox.textContent === '', JSON.stringify({ firstRaw, saved }));
 }
 
@@ -690,18 +717,18 @@ for (const [raw, want, label] of [
   let handler = null;
   const win = { addEventListener(type, fn) { if (type === 'storage') handler = fn; } };
   const { els, store } = loadApp(undefined, false, win);
-  store['neon-four2-stats'] = '{"streak":4,"best":4,"solved":5}';
+  store[KEY] = '{"streak":4,"best":4,"solved":5}';
   ok('storage listener is registered', typeof handler === 'function', typeof handler);
-  handler({ key: 'neon-four2-stats' });
+  handler({ key: KEY });
   ok('storage event merges best/solved', els.best.textContent === '4' && els.solved.textContent === '5', JSON.stringify({ b: els.best.textContent, d: els.solved.textContent }));
   ok('storage event keeps local streak', els.streak.textContent === '0', els.streak.textContent);
-  store['neon-four2-stats'] = '{"streak":1,"best":1,"solved":1}';
-  handler({ key: 'neon-four2-stats' });
+  store[KEY] = '{"streak":1,"best":1,"solved":1}';
+  handler({ key: KEY });
   ok('storage event merges instead of reloading', els.best.textContent === '4' && els.solved.textContent === '5', JSON.stringify({ b: els.best.textContent, d: els.solved.textContent }));
-  store['neon-four2-stats'] = '{"streak":9,"best":9,"solved":9}';
+  store[KEY] = '{"streak":9,"best":9,"solved":9}';
   handler({ key: 'other' });
   ok('unrelated storage keys are ignored', els.solved.textContent === '5', els.solved.textContent);
-  handler({ key: 'neon-four2-stats' });
+  handler({ key: KEY });
   ok('matching storage key merges again', els.best.textContent === '9' && els.solved.textContent === '9', JSON.stringify({ b: els.best.textContent, d: els.solved.textContent }));
   ok('null storage event is ignored', (() => {
     try { handler(); handler(null); return els.solved.textContent === '9'; } catch (e) { return false; }
@@ -717,24 +744,24 @@ for (const [raw, want, label] of [
   a.api.setTarget(8); a.els.expr.value = '2+2+2+2'; a.api.submit();
   a.api.newRound(); a.api.setTarget(8); a.els.expr.value = '2+2+2+2'; a.api.submit();
   b.api.setTarget(8); b.els.expr.value = '2+2+2+2'; b.api.submit();
-  const disk = JSON.parse(shared['neon-four2-stats']);
+  const disk = JSON.parse(shared[KEY]);
   ok('save merges disk progress instead of overwriting', disk.solved >= 2 && disk.best >= 2, JSON.stringify(disk));
-  handlerA({ key: 'neon-four2-stats' });
+  handlerA({ key: KEY });
   const afterEvent = a.api.getStats();
   ok('storage event does not roll stats back', afterEvent.solved >= 2 && a.els.solved.textContent === String(afterEvent.solved), JSON.stringify(afterEvent));
 }
 
 {
-  const shared = { 'neon-four2-stats': '{"streak":5,"best":5,"solved":5}' };
+  const shared = { [KEY]: '{"streak":5,"best":5,"solved":5}' };
   let handlerB = null;
   const winB = { addEventListener(type, fn) { if (type === 'storage') handlerB = fn; } };
   const b = loadApp(undefined, false, winB, shared);
   b.api.setTarget(8); b.els.expr.value = '2+2+2+2'; b.api.submit();
-  delete shared['neon-four2-stats'];
+  delete shared[KEY];
   handlerB({ key: null });
   ok('clear event resets stats', b.api.getStats().streak === 0 && b.els.streak.textContent === '0', JSON.stringify(b.api.getStats()));
   b.els.expr.value = '2+2+2+2'; b.api.submit();
-  const raw = shared['neon-four2-stats'];
+  const raw = shared[KEY];
   const disk = raw ? JSON.parse(raw) : null;
   ok('cleared stats are not resurrected', Boolean(disk) && disk.solved === 1 && disk.best === 1, JSON.stringify(disk));
 }
@@ -745,11 +772,11 @@ for (const [raw, want, label] of [
   const win = { addEventListener(type, fn) { if (type === 'storage') handler = fn; } };
   const b = loadApp(undefined, false, win, shared);
   b.api.setTarget(8); b.els.expr.value = '2+2+2+2'; b.api.submit();
-  delete shared['neon-four2-stats'];
-  handler({ key: 'neon-four2-stats', newValue: null });
+  delete shared[KEY];
+  handler({ key: KEY, newValue: null });
   ok('removeItem resets stats', b.api.getStats().solved === 0, JSON.stringify(b.api.getStats()));
   b.els.expr.value = '2+2+2+2'; b.api.submit();
-  const raw = shared['neon-four2-stats'];
+  const raw = shared[KEY];
   const disk = raw ? JSON.parse(raw) : null;
   ok('removed record is not resurrected', Boolean(disk) && disk.solved === 1 && disk.best === 1, JSON.stringify(disk));
 }
@@ -758,7 +785,7 @@ for (const [raw, want, label] of [
   const shared = {};
   const a = loadApp(undefined, false, undefined, shared);
   a.api.setTarget(8); a.els.expr.value = '2+2+2+2'; a.api.submit();
-  shared['neon-four2-stats'] = '{"streak":1,"best":5,"solved":5}';
+  shared[KEY] = '{"streak":1,"best":5,"solved":5}';
   a.els.expr.value = '2+2+2+2'; a.api.submit();
   ok('resubmit refreshes merged stats', a.els.best.textContent === '5' && a.els.solved.textContent === '5', JSON.stringify({ b: a.els.best.textContent, d: a.els.solved.textContent }));
 }
@@ -770,7 +797,7 @@ for (const [raw, want, label] of [
   a.api.setTarget(8); a.els.expr.value = '2+2+2+2'; a.api.submit();
   a.api.newRound(); a.api.setTarget(8); a.els.expr.value = '2+2+2+2'; a.api.submit();
   b.api.setTarget(8); b.els.expr.value = '2+2+2+2'; b.api.submit();
-  const disk = JSON.parse(shared['neon-four2-stats']);
+  const disk = JSON.parse(shared[KEY]);
   ok('concurrent solve does not lose its increment', disk.solved === 3 && disk.best >= 2, JSON.stringify(disk));
 }
 
@@ -803,7 +830,7 @@ for (const [raw, want, label] of [
   els.expr.value = '2+2+2+2';
   api.submit();
   const s = api.getStats();
-  const reloaded = loadApp(store['neon-four2-stats']).api.getStats();
+  const reloaded = loadApp(store[KEY]).api.getStats();
   ok('counters clamp at safe integer', s.streak === cap && s.best === cap && s.solved === cap && reloaded.streak === cap && reloaded.solved === cap, JSON.stringify({ s, reloaded }));
 }
 
@@ -813,7 +840,7 @@ for (const [raw, want, label] of [
   els.expr.value = '2+2+2+2';
   api.submit();
   api.submit();
-  ok('wrong answers at zero streak do not rewrite storage', store['neon-four2-stats'] === undefined, String(store['neon-four2-stats']));
+  ok('wrong answers at zero streak do not rewrite storage', store[KEY] === undefined, String(store[KEY]));
 }
 
 console.log('--- 6. page safety & docs consistency ---');
@@ -822,17 +849,18 @@ console.log('--- 6. page safety & docs consistency ---');
   const listedTargets = listed ? listed.split('/').map((s) => Number(s.trim())) : [];
   ok('README target list matches TARGETS', listedTargets.length === TARGETS.length && listedTargets.every((t, i) => t === TARGETS[i]), JSON.stringify(listedTargets));
   ok('page has no external references or refresh', !/@import|http-equiv\s*=\s*["']?refresh/i.test(htmlNoScript));
-  ok('page has no external elements', !/<(?:link|img|iframe|audio|video|source|track|embed|object|base|svg|use|image)\b/i.test(htmlNoScript) && !/<script\b[^>]*\bsrc\s*=/i.test(htmlNoScript));
-  ok('page has no resource attributes', !/<[^>]*[\s/](?:src|srcset|poster|data|background|action|formaction|srcdoc|ping|href|xlink:href|cite|manifest)\s*=/i.test(htmlNoScript));
-  ok('page has no CSS fetch functions', !/url\s*\(|image-set\s*\(|cross-fade\s*\(/i.test(htmlNoScript));
+  ok('page has no external elements', !ELEM_RE.test(htmlNoScript) && !/<script\b[^>]*\bsrc\s*=/i.test(htmlNoScript));
+  ok('page has no resource attributes', !ATTR_RE.test(htmlNoScript));
+  ok('page has no CSS fetch functions', !CSS_RE.test(htmlNoScript));
+  ok('page has no CSS escapes', !/\\/.test(htmlNoScript));
   ok('page has no inline handlers or script URLs', !INLINE_HANDLER_RE.test(htmlNoScript) && !JS_URL_RE.test(htmlNoScript));
   ok('page has no encoded URL entities', !/&#(?:x[0-9a-f]+|\d+);/i.test(htmlNoScript));
   ok('page has no eval/sink/network APIs', !SINK_RE.test(html));
-  ok('sink detector catches representative payloads', SINK_RE.test('fetch("x")') && SINK_RE.test('location.href="x"') && SINK_RE.test('img.src="x"') && SINK_RE.test('globalThis["eval"]("1")') && SINK_RE.test('x.constructor("1")'));
+  ok('sink detector catches representative payloads', SINK_RE.test('fetch("x")') && SINK_RE.test('location.href="x"') && SINK_RE.test('img.src="x"') && SINK_RE.test('globalThis["eval"]("1")') && SINK_RE.test('x.constructor("1")') && SINK_RE.test('new WebTransport("x")') && SINK_RE.test('new BroadcastChannel("x")'));
   ok('script end-tag detector handles case/whitespace', /<\/script[\s/>]/i.test('x</script >') && /<\/script[\s/>]/i.test('</SCRIPT/>') && !/<\/script[\s/>]/i.test('</scriptx>'));
   ok('inline-handler detector catches onclick/javascript:', INLINE_HANDLER_RE.test('<button onclick="x()">') && JS_URL_RE.test('href="javascript:1"'));
-  ok('resource detectors catch svg/base/image-set', /<(?:base|svg|use|image)\b/i.test('<svg><image href="x">') && /<[^>]+\s(?:href|xlink:href)\s*=/i.test('<a href="x">') && /image-set\s*\(/i.test('a{background:image-set("x" 1x)}'));
-  ok('resource attribute detector handles slash separators', /<[^>]*[\s/](?:src|href)\s*=/i.test('<input/type=image/src=//evil>') && /<[^>]*[\s/](?:src|href)\s*=/i.test('<a href="x">'));
+  ok('resource detectors reuse production regexes', ELEM_RE.test('<svg><image href="x">') && ATTR_RE.test('<a href="x">') && CSS_RE.test('a{background:image-set("x" 1x)}'));
+  ok('resource attribute detector handles slash separators', ATTR_RE.test('<input/type=image/src=//evil>') && ATTR_RE.test('<a href="x">'));
   ok('result area wraps long text', /\.result\{[^}]*overflow-wrap\s*:\s*anywhere/.test(html));
   const live = (id) => new RegExp('id="' + id + '"[^>]*(?:role="status"[^>]*aria-live="polite"|aria-live="polite"[^>]*role="status")').test(html);
   ok('target/hint/result are live status regions', live('target') && live('hintbox') && live('result'));

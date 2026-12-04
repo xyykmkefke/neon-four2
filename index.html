@@ -196,6 +196,7 @@ var MAX_COUNT=Number.MAX_SAFE_INTEGER-1;
 var startupDisk=loadStats();
 var stats=startupDisk||{streak:0,best:0,solved:0};
 var saveFailed=startupDisk===null;
+var startupReadFailed=startupDisk===null;
 var target=null;
 var roundSolved=false;
 
@@ -215,6 +216,7 @@ function statCount(v){
   return typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=MAX_COUNT?v:0;
 }
 var STORAGE_WARN='本地存储不可用，本局进度不会保存。';
+function showStorageWarn(){ saveFailed=true; $('hintbox').textContent=STORAGE_WARN; }
 function mergeProgress(disk){
   stats.best=Math.max(stats.best,disk.best);
   stats.solved=Math.max(stats.solved,disk.solved);
@@ -229,14 +231,14 @@ function saveStats(disk){
   try{
     if(!disk){
       disk=loadStats();
-      if(!disk){ saveFailed=true; $('hintbox').textContent=STORAGE_WARN; return; }
+      if(!disk){ showStorageWarn(); return; }
       mergeProgress(disk);
     }
     localStorage.setItem(STORAGE_KEY,JSON.stringify(stats));
     saveFailed=false;
     clearWarn();
   }
-  catch(e){ saveFailed=true; $('hintbox').textContent=STORAGE_WARN; }
+  catch(e){ showStorageWarn(); }
 }
 function renderTarget(){ $('target').textContent=String(target); }
 function renderStats(){
@@ -255,7 +257,8 @@ function newRound(){
   target=pickTarget(target);
   roundSolved=false;
   $('expr').value='';
-  $('hintbox').textContent=saveFailed?STORAGE_WARN:'';
+  $('hintbox').textContent='';
+  if(saveFailed) showStorageWarn();
   $('result').className='result';
   $('result').textContent='输入表达式，按 Enter 或点「检验」。';
   render();
@@ -272,18 +275,20 @@ function submit(){
   if(r.ok){
     var disk=loadStats();
     if(!disk){
-      saveFailed=true; $('hintbox').textContent=STORAGE_WARN;
+      showStorageWarn();
       $('result').className='result bad';
       $('result').textContent='✗ 本地存储不可用，本局进度不会保存。';
       return;
     }
     if(roundSolved){
-      if(saveFailed) saveStats(disk); else mergeProgress(disk);
+      mergeProgress(disk);
+      if(saveFailed) saveStats(disk);
       renderStats();
       $('result').textContent='✓ 正确！'+raw+' = '+target+'　这题已经计过分了，点「换一题」继续。';
       return;
     }
     roundSolved=true;
+    if(startupReadFailed){ stats.streak=Math.max(stats.streak,disk.streak); startupReadFailed=false; }
     mergeProgress(disk);
     var cap=MAX_COUNT;
     stats.streak=Math.min(stats.streak+1,cap); stats.solved=Math.min(stats.solved+1,cap);
@@ -314,13 +319,15 @@ if(typeof window!=='undefined'&&window.addEventListener){
     if(e.storageArea&&typeof window!=='undefined'&&window.localStorage&&e.storageArea!==window.localStorage) return;
     if(e.key===null||(e.key===STORAGE_KEY&&e.newValue===null)){
       var d=loadStats();
-      if(!d){ saveFailed=true; $('hintbox').textContent=STORAGE_WARN; }
+      if(!d){ showStorageWarn(); }
+      else { saveFailed=false; clearWarn(); }
       stats=d||{streak:0,best:0,solved:0};
       roundSolved=false; render(); return;
     }
     if(e.key!==STORAGE_KEY) return;
     var disk=loadStats();
-    if(!disk){ saveFailed=true; $('hintbox').textContent=STORAGE_WARN; return; }
+    if(!disk){ showStorageWarn(); return; }
+    saveFailed=false; clearWarn();
     mergeProgress(disk); render();
   });
 }
