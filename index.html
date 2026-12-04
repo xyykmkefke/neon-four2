@@ -192,7 +192,10 @@ function fmtNum(v){ return String(Number(v.toPrecision(12))); }
 
 var $=function(id){ return document.getElementById(id); };
 var STORAGE_KEY='neon-four2-stats';
-var stats=loadStats();
+var MAX_COUNT=Number.MAX_SAFE_INTEGER-1;
+var startupDisk=loadStats();
+var stats=startupDisk||{streak:0,best:0,solved:0};
+var saveFailed=startupDisk===null;
 var target=null;
 var roundSolved=false;
 
@@ -202,23 +205,30 @@ function loadStats(){
     var streak=statCount(s.streak),best=Math.max(statCount(s.best),streak);
     var solved=Math.max(statCount(s.solved),streak);
     return {streak:streak,best:Math.min(best,solved),solved:solved};
-  }catch(e){ return {streak:0,best:0,solved:0}; }
+  }catch(e){ return null; }
 }
 function statCount(v){
-  return typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<Number.MAX_SAFE_INTEGER?v:0;
+  return typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=MAX_COUNT?v:0;
 }
 var STORAGE_WARN='本地存储不可用，本局进度不会保存。';
-var saveFailed=false;
 function mergeProgress(disk){
   stats.best=Math.max(stats.best,disk.best);
   stats.solved=Math.max(stats.solved,disk.solved);
 }
-function saveStats(){
+function clearWarn(){
+  var t=$('hintbox').textContent;
+  if(t.indexOf(STORAGE_WARN)!==-1){
+    $('hintbox').textContent=t.split('　'+STORAGE_WARN).join('').split(STORAGE_WARN).join('').replace(/　$/,'');
+  }
+}
+function saveStats(disk){
   try{
-    mergeProgress(loadStats());
+    if(!disk) disk=loadStats();
+    if(!disk){ saveFailed=true; $('hintbox').textContent=STORAGE_WARN; return; }
+    mergeProgress(disk);
     localStorage.setItem(STORAGE_KEY,JSON.stringify(stats));
     saveFailed=false;
-    if($('hintbox').textContent===STORAGE_WARN) $('hintbox').textContent='';
+    clearWarn();
   }
   catch(e){ saveFailed=true; $('hintbox').textContent=STORAGE_WARN; }
 }
@@ -261,11 +271,12 @@ function submit(){
       return;
     }
     roundSolved=true;
-    mergeProgress(loadStats());
-    var cap=Number.MAX_SAFE_INTEGER-1;
+    var disk=loadStats();
+    if(disk) mergeProgress(disk);
+    var cap=MAX_COUNT;
     stats.streak=Math.min(stats.streak+1,cap); stats.solved=Math.min(stats.solved+1,cap);
     if(stats.streak>stats.best) stats.best=stats.streak;
-    saveStats(); renderStats();
+    saveStats(disk); renderStats();
     $('result').textContent='✓ 正确！'+raw+' = '+target+'　连胜 '+stats.streak+'　点「换一题」继续。';
   }else{
     if(!roundSolved&&stats.streak!==0){ stats.streak=0; saveStats(); renderStats(); }
@@ -274,7 +285,7 @@ function submit(){
 }
 $('go').addEventListener('click',submit);
 $('hint').addEventListener('click',function(){
-  $('hintbox').textContent='一个可行解：'+SOLUTIONS[target]+'　（自己敲一遍才算过关）'+(saveFailed?'　本地存储不可用，本局进度不会保存。':'');
+  $('hintbox').textContent='一个可行解：'+SOLUTIONS[target]+'　（自己敲一遍才算过关）'+(saveFailed?'　'+STORAGE_WARN:'');
 });
 $('next').addEventListener('click',newRound);
 var composing=false;
@@ -288,9 +299,16 @@ $('expr').addEventListener('keydown',function(e){
 if(typeof window!=='undefined'&&window.addEventListener){
   window.addEventListener('storage',function(e){
     if(!e) return;
-    if(e.key===null||(e.key===STORAGE_KEY&&e.newValue===null)){ stats=loadStats(); roundSolved=false; render(); return; }
+    if(e.key===null||(e.key===STORAGE_KEY&&e.newValue===null)){
+      var d=loadStats();
+      if(!d){ saveFailed=true; $('hintbox').textContent=STORAGE_WARN; }
+      stats=d||{streak:0,best:0,solved:0};
+      roundSolved=false; render(); return;
+    }
     if(e.key!==STORAGE_KEY) return;
-    mergeProgress(loadStats()); render();
+    var disk=loadStats();
+    if(!disk){ saveFailed=true; $('hintbox').textContent=STORAGE_WARN; return; }
+    mergeProgress(disk); render();
   });
 }
 newRound();

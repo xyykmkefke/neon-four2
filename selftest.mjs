@@ -246,7 +246,7 @@ function loadApp(statsRaw, failSave, win, sharedStore, failGet, rngSeq) {
   const store = sharedStore || {};
   if (statsRaw !== undefined) store['neon-four2-stats'] = statsRaw;
   const localStorage = {
-    getItem(k) { if (failGet) throw new Error('denied'); return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+    getItem(k) { if (typeof failGet === 'function' ? failGet() : failGet) throw new Error('denied'); return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
     setItem(k, v) { if (typeof failSave === 'function' ? failSave() : failSave) throw new Error('denied'); store[k] = String(v); },
   };
   const body = core + '\n' + appBody;
@@ -499,6 +499,40 @@ for (const [raw, want, label] of [
   els.expr.value = '2+2+2+2';
   api.submit();
   ok('getItem failure is recoverable on save', api.getStats().solved === 1, JSON.stringify(api.getStats()));
+}
+
+{
+  let calls = 0;
+  const failOnce = () => calls++ === 0;
+  const { api, els } = loadApp(undefined, failOnce);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  emit(els.hint, 'click', {});
+  api.submit();
+  ok('warning is cleared after a successful retry', !/不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+}
+
+{
+  const shared = { 'neon-four2-stats': '{"streak":5,"best":5,"solved":5}' };
+  const { api, els } = loadApp(undefined, false, undefined, shared, true);
+  ok('read failure surfaces a warning', /不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const disk = JSON.parse(shared['neon-four2-stats']);
+  ok('read failure does not overwrite disk', disk.solved === 5 && disk.best === 5, JSON.stringify(disk));
+}
+
+{
+  let reads = 0;
+  const countGet = () => { reads++; return false; };
+  const { api, els } = loadApp(undefined, false, undefined, undefined, countGet);
+  const before = reads;
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  ok('a solve reads storage once', reads - before === 1, String(reads - before));
 }
 
 {
