@@ -23,8 +23,8 @@ if (appParts.length !== 2) { console.error('FAIL: APP START marker must appear o
 const appRest = appParts[1].split('// --- APP END ---');
 if (appRest.length !== 2 || !appRest[0].trim()) { console.error('FAIL: APP END marker must appear once after APP START'); process.exit(1); }
 const appBody = appRest[0];
-const KEY = (appBody.match(/STORAGE_KEY='([^']+)'/) || [])[1];
-const EPS_TEST = Number((core.match(/EPS=([0-9.eE+-]+)/) || [])[1]);
+const KEY = (appBody.match(/STORAGE_KEY\s*=\s*['"]([^'"]+)['"]/) || [])[1];
+const EPS_TEST = Number((core.match(/EPS\s*=\s*([0-9.eE+-]+)/) || [])[1]);
 if (!KEY || !Number.isFinite(EPS_TEST)) { console.error('FAIL: cannot read STORAGE_KEY/EPS from app'); process.exit(1); }
 
 const mk = (s) => html.indexOf(s);
@@ -126,6 +126,7 @@ console.log('--- 3. rejection cases ---');
 ok('too few 2s rejected', rejects('2+2', 4, /四个 2/));
 ok('too many 2s rejected', !evaluate('2+2+2+2+2', 10).ok);
 ok('illegal character rejected', rejects('2+2+2+2x', 8, /不允许的字符/));
+ok('digits other than 2 are rejected', rejects('1+2+2+2+2', 9, /不允许的字符/) && rejects('0+2+2+2+2', 8, /不允许的字符/) && rejects('5+2+2+2+2', 13, /不允许的字符/));
 ok('incomplete expression rejected', (() => {
   const r = evaluate('2+2+2+2+', 8);
   return !r.ok && /不完整/.test(r.msg);
@@ -176,6 +177,10 @@ ok('0^0 is rejected', (() => {
   const r = evaluate('(2-2)^(2-2)', 1);
   return !r.ok && /没有实数结果/.test(r.msg);
 })());
+ok('0 to a positive power is allowed', (() => {
+  const r = evaluate('(2-2)^(2/2)', 0);
+  return r.ok && r.value === 0;
+})());
 ok('0 to a negative zero exponent is rejected', !evaluate('(2-2)^(-(2-2))', 1).ok);
 ok('tokenizer errors win over the four-2 count', /不允许的字符/.test(evaluate('2+2x', 0).msg) && /小数点/.test(evaluate('2..2', 0).msg));
 ok('trailing decimal point is rejected', /小数点后面/.test(evaluate('2.+2+2+2', 8).msg) && /小数点后面/.test(evaluate('2222.', 8).msg));
@@ -218,6 +223,7 @@ ok('20! accepted and 21! rejected', (() => {
 ok('float-zero residue accepted for target 0', evaluate('2.2-2-.2', 0).ok);
 ok('exact zero still accepted', evaluate('2-2+2-2', 0).ok);
 ok('relative window inside', evaluate('2+2+2+2', 8.000000005).ok);
+ok('relative window just outside is rejected', !evaluate('2+2+2+2', 8.00000002).ok);
 ok('relative window outside', !evaluate('2+2+2+2', 8.0000001).ok);
 ok('underflow not treated as zero', !evaluate('2^-2^22', 0).ok);
 ok('small value message keeps magnitude', (() => {
@@ -626,6 +632,8 @@ for (const [raw, want, label] of [
   emit(els.hint, 'click', {});
   api.submit();
   ok('warning is cleared after a successful retry', !/不会保存/.test(els.hintbox.textContent) && /可行解/.test(els.hintbox.textContent), els.hintbox.textContent);
+  api.newRound();
+  ok('a successful retry resets the saved-failure state', !/不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
 }
 
 {
@@ -891,6 +899,8 @@ for (const [raw, want, label] of [
   ok('write failure survives a storage event and the resubmit persists the score',
     local.solved === 1 && before === '{"streak":0,"best":0,"solved":0}' && saved.solved === 1 && saved.streak === 1,
     JSON.stringify({ local, before, saved }));
+  handler({ key: KEY, newValue: store[KEY] });
+  ok('successful retry clears the write-failure flag', !/不会保存/.test(els.hintbox.textContent), els.hintbox.textContent);
 }
 
 {
@@ -966,7 +976,7 @@ console.log('--- 6. page safety & docs consistency ---');
   ok('inline-handler detector catches onclick/javascript:', INLINE_HANDLER_RE.test('<button onclick="x()">') && JS_URL_RE.test('href="javascript:1"'));
   ok('resource detectors reuse production regexes', ELEM_RE.test('<svg><image href="x">') && ATTR_RE.test('<a href="x">') && CSS_RE.test('a{background:image-set("x" 1x)}'));
   ok('resource attribute detector handles slash separators', ATTR_RE.test('<input/type=image/src=//evil>') && ATTR_RE.test('<a href="x">'));
-  ok('result area wraps long text', /\.result\{[^}]*overflow-wrap\s*:\s*anywhere/.test(html));
+  ok('result area wraps long text', /\.result\s*\{[^}]*overflow-wrap\s*:\s*anywhere/.test(html));
   const live = (id) => new RegExp('id="' + id + '"[^>]*(?:role="status"[^>]*aria-live="polite"|aria-live="polite"[^>]*role="status")').test(html);
   ok('target/hint/result are live status regions', live('target') && live('hintbox') && live('result'));
   const allIds = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
