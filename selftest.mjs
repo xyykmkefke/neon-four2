@@ -967,6 +967,9 @@ console.log('--- 6. page safety & docs consistency ---');
   const listed = (readme.match(/目标数（([^）]+)）/) || [])[1];
   const listedTargets = listed ? listed.split('/').map((s) => Number(s.trim())) : [];
   ok('README target list matches TARGETS', listedTargets.length === TARGETS.length && listedTargets.every((t, i) => t === TARGETS[i]), JSON.stringify(listedTargets));
+  ok('page lists accepted whitespace', /<p class="allowed">[\s\S]*?<code>空格<\/code>[\s\S]*?<code>制表符<\/code>[\s\S]*?<\/p>/.test(html));
+  ok('README describes live regions, depth and factorial tolerance accurately',
+    /目标、提示与结果/.test(readme) && /一元链可在 256 字符内触发/.test(readme) && /与整数相差不超过/.test(readme));
   ok('page has no external references or refresh', !/@import|http-equiv\s*=\s*["']?refresh/i.test(htmlNoScript));
   ok('page has no external elements', !ELEM_RE.test(htmlNoScript) && !/<script\b[^>]*\bsrc\s*=/i.test(htmlNoScript));
   ok('page has no resource attributes', !ATTR_RE.test(htmlNoScript));
