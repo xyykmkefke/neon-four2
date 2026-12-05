@@ -926,6 +926,52 @@ for (const [raw, want, label] of [
 }
 
 {
+  let first = true;
+  const { api, els, store } = loadApp('{"streak":5,"best":5,"solved":5}', false, { addEventListener() {} }, undefined, () => { const f = first; first = false; return f; });
+  api.setTarget(9);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const saved = JSON.parse(store[KEY]);
+  const reloaded = loadApp(store[KEY]).api.getStats();
+  ok('a wrong answer after a startup read failure persists the reset',
+    saved.streak === 0 && saved.best === 5 && saved.solved === 5 && reloaded.streak === 0,
+    JSON.stringify({ saved, reloaded }));
+}
+
+{
+  let failGet = false;
+  let handler;
+  const win = { addEventListener(type, fn) { if (type === 'storage') handler = fn; } };
+  const { api, els, store } = loadApp('{"streak":1,"best":1,"solved":1}', false, win, undefined, () => failGet);
+  failGet = true;
+  api.setTarget(9);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const afterWrong = store[KEY];
+  failGet = false;
+  handler({ key: KEY, newValue: store[KEY] });
+  const saved = JSON.parse(store[KEY]);
+  ok('a read-aborted reset is retried on storage recovery',
+    afterWrong === '{"streak":1,"best":1,"solved":1}' && saved.streak === 0 && !/不会保存/.test(els.hintbox.textContent),
+    JSON.stringify({ afterWrong, saved, hint: els.hintbox.textContent }));
+}
+
+{
+  let failGet = false;
+  const { api, els, store } = loadApp('{"streak":1,"best":1,"solved":1}', false, { addEventListener() {} }, undefined, () => failGet);
+  failGet = true;
+  api.setTarget(9);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  failGet = false;
+  api.newRound();
+  const saved = JSON.parse(store[KEY]);
+  ok('newRound retries a read-aborted pending write',
+    saved.streak === 0 && !/不会保存/.test(els.hintbox.textContent),
+    JSON.stringify({ saved, hint: els.hintbox.textContent }));
+}
+
+{
   let fail = true;
   let handler;
   const win = { addEventListener(type, fn) { if (type === 'storage') handler = fn; } };

@@ -244,7 +244,7 @@ function saveStats(disk){
   try{
     if(!disk){
       disk=loadStats();
-      if(!disk){ showStorageWarn(); return; }
+      if(!disk){ writeFailed=true; showStorageWarn(); return; }
       mergeProgress(disk);
     }
     localStorage.setItem(STORAGE_KEY,JSON.stringify(stats));
@@ -274,6 +274,7 @@ function newRound(){
   roundSolved=false;
   $('expr').value='';
   $('hintbox').textContent='';
+  if(writeFailed) saveStats();
   if(saveFailed) showStorageWarn();
   $('result').className='result';
   $('result').textContent='输入表达式，按 Enter 或点「检验」。';
@@ -312,8 +313,9 @@ function submit(){
     saveStats(disk); renderStats();
     $('result').textContent='✓ 正确！'+raw+' = '+target+'　连胜 '+stats.streak+'　点「换一题」继续。';
   }else{
+    var wasStartupFail=startupReadFailed;
     startupReadFailed=false;
-    if(!roundSolved&&stats.streak!==0){ stats.streak=0; saveStats(); renderStats(); }
+    if(!roundSolved&&(stats.streak!==0||wasStartupFail)){ stats.streak=0; saveStats(); renderStats(); }
     $('result').textContent='✗ '+r.msg;
   }
 }
@@ -344,6 +346,7 @@ if(typeof window!=='undefined'&&window.addEventListener){
     if(e.key!==STORAGE_KEY) return;
     var disk=loadStats();
     if(!disk){ showStorageWarn(); return; }
+    if(writeFailed) saveStats(disk);
     saveFailed=writeFailed; if(saveFailed) showStorageWarn(); else { clearWarn(); clearStaleResultWarn(); }
     mergeProgress(disk); render();
   });
