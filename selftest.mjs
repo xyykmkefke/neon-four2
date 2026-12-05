@@ -858,7 +858,69 @@ for (const [raw, want, label] of [
   api.setTarget(8);
   api.newRound();
   const targetAfter = api.getTarget();
-  ok('pickTarget advances without unbounded retry', targetAfter === 9, String(targetAfter));
+  ok('pickTarget advances without unbounded retry', targetAfter === 7, String(targetAfter));
+}
+
+{
+  const seq = [0.5];
+  for (let k = 0; k < 15; k++) seq.push((k + 0.5) / 15);
+  const { api } = loadApp(undefined, false, undefined, undefined, false, seq);
+  const seen = [];
+  for (let k = 0; k < 15; k++) { api.setTarget(8); api.newRound(); seen.push(api.getTarget()); }
+  const expected = TARGETS.filter((t) => t !== 8).slice().sort((a, b) => a - b);
+  const sorted = seen.slice().sort((a, b) => a - b);
+  ok('pickTarget is uniform over all other targets',
+    seen.every((t) => t !== 8) && JSON.stringify(sorted) === JSON.stringify(expected),
+    JSON.stringify({ seen }));
+}
+
+{
+  let failSet = true;
+  let handler;
+  const win = { addEventListener(type, fn) { if (type === 'storage') handler = fn; } };
+  const { api, els, store } = loadApp('{"streak":0,"best":0,"solved":0}', () => failSet, win);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  const local = api.getStats();
+  const before = store[KEY];
+  failSet = false;
+  handler({ key: KEY, newValue: store[KEY] });
+  api.submit();
+  const saved = JSON.parse(store[KEY]);
+  ok('write failure survives a storage event and the resubmit persists the score',
+    local.solved === 1 && before === '{"streak":0,"best":0,"solved":0}' && saved.solved === 1 && saved.streak === 1,
+    JSON.stringify({ local, before, saved }));
+}
+
+{
+  let fail = true;
+  const { api, els } = loadApp('{"streak":5,"best":5,"solved":5}', false, { addEventListener() {} }, undefined, () => fail);
+  api.setTarget(9);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  fail = false;
+  api.setTarget(8);
+  api.submit();
+  const s = api.getStats();
+  ok('a wrong answer cancels startup streak import', s.streak === 1 && s.solved === 6 && s.best === 5, JSON.stringify(s));
+}
+
+{
+  let fail = true;
+  let handler;
+  const win = { addEventListener(type, fn) { if (type === 'storage') handler = fn; } };
+  const { api, els, store } = loadApp(undefined, false, win, undefined, () => fail);
+  api.setTarget(8);
+  els.expr.value = '2+2+2+2';
+  api.submit();
+  ok('storage failure is shown in the result area', /不会保存/.test(els.result.textContent) && /不会保存/.test(els.hintbox.textContent), els.result.textContent);
+  fail = false;
+  store[KEY] = '{"streak":0,"best":0,"solved":0}';
+  handler({ key: KEY, newValue: store[KEY] });
+  ok('storage recovery clears the stale result warning',
+    !/不会保存/.test(els.result.textContent) && !/不会保存/.test(els.hintbox.textContent) && els.result.textContent.length > 0,
+    JSON.stringify({ result: els.result.textContent, hint: els.hintbox.textContent }));
 }
 
 {
