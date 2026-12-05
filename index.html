@@ -19,6 +19,8 @@ h1{margin:0;font-size:30px;letter-spacing:.22em;color:var(--cyan);text-shadow:0 
 .row{display:flex;gap:10px;flex-wrap:wrap}
 input[type=text]{flex:1 1 260px;min-width:0;background:#05060d;border:1px solid var(--line);border-radius:9px;color:var(--cyan);font:16px ui-monospace,Consolas,monospace;padding:13px 15px;outline:none;letter-spacing:.05em}
 input[type=text]:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(57,246,230,.12)}
+input[type=text]:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+@media(forced-colors:active){input[type=text]:focus-visible{outline:2px solid CanvasText}}
 button{background:transparent;border:1px solid var(--line);color:#dfe8ff;border-radius:9px;padding:12px 16px;font:13px ui-monospace,Consolas,monospace;letter-spacing:.06em;cursor:pointer;transition:.15s}
 button:hover{border-color:var(--cyan);color:var(--cyan);box-shadow:0 0 14px rgba(57,246,230,.18)}
 button.primary{border-color:var(--cyan);color:var(--cyan)}
@@ -43,8 +45,8 @@ button.primary:hover{background:rgba(57,246,230,.1)}
   <p class="sub">霓虹四二 // 用恰好四个 2，造出屏幕上的那个数</p>
 
   <div class="panel">
-    <div class="label">TARGET / 目标</div>
-    <div class="target" id="target" role="status" aria-live="polite">8</div>
+    <div class="label" id="targetlabel">TARGET / 目标</div>
+    <div class="target" id="target" role="status" aria-live="polite" aria-labelledby="targetlabel">8</div>
     <div class="rule">只允许数字 2。必须不多不少用 <b>四个</b>。目标是造出上面这个数。</div>
 
     <div class="row">
@@ -137,7 +139,10 @@ function parseValue(tokens){
       powDepth--;
       if(b===0&&e===0) throw new Error('这个表达式没有实数结果');
       var r=Math.pow(b,e);
-      if(Number.isNaN(r)) throw new Error('这个表达式没有实数结果');
+      if(Number.isNaN(r)){
+        if(b<0&&!Number.isInteger(e)) throw new Error('负数底数的非整数次幂暂不支持');
+        throw new Error('这个表达式没有实数结果');
+      }
       if(!Number.isFinite(r)) throw new Error('结果不是有限数');
       if(r===0&&b!==0) throw new Error('结果太小，无法表示');
       return r;
@@ -186,7 +191,7 @@ function evaluate(src, target){
   if(!close(v,target)) return {ok:false,value:v,msg:'算出来是 '+fmtNum(v)+'，不是 '+target};
   return {ok:true,value:v,msg:'正确！'};
 }
-function fmtNum(v){ return String(Number(v.toPrecision(12))); }
+function fmtNum(v){ return Number.isInteger(v)?String(v):String(Number(v.toPrecision(12))); }
 // --- CORE END ---
 // --- APP START ---
 

@@ -142,7 +142,11 @@ ok('factorial argument > 20 rejected', (() => {
 })());
 ok('NaN reports no real result', (() => {
   const r = evaluate('(.2-2)^.2/2', 0);
-  return !r.ok && r.msg === '这个表达式没有实数结果';
+  return !r.ok && /没有实数结果|暂不支持/.test(r.msg);
+})());
+ok('negative base fractional exponent says unsupported', (() => {
+  const r = evaluate('(2-2-2)^.2', -1.148698354997035);
+  return !r.ok && /暂不支持/.test(r.msg);
 })());
 ok('NaN cannot be laundered by ^0', !evaluate('((-2)^.2)^(2-2)', 1).ok);
 ok('factorial overflow reports too large', (() => {
@@ -233,6 +237,11 @@ ok('small value message keeps magnitude', (() => {
 ok('large value message not truncated', (() => {
   const r = evaluate('2^2^2^2', 111);
   return !r.ok && r.value === 65536 && r.msg.includes('65536');
+})());
+ok('huge integer messages keep exact digits', (() => {
+  const a = evaluate('(22-2)!/2', 0);
+  const b = evaluate('2^(22*2)', 0);
+  return !a.ok && a.msg.includes('1216451004088320000') && !b.ok && b.msg.includes('17592186044416');
 })());
 ok('decimal literals still count four 2s', evaluate('2.2+2-.2', 4).ok);
 ok('length limit allows exactly 256 chars', evaluate(' '.repeat(249) + '2+2+2+2', 8).ok);
@@ -977,6 +986,8 @@ console.log('--- 6. page safety & docs consistency ---');
   ok('resource detectors reuse production regexes', ELEM_RE.test('<svg><image href="x">') && ATTR_RE.test('<a href="x">') && CSS_RE.test('a{background:image-set("x" 1x)}'));
   ok('resource attribute detector handles slash separators', ATTR_RE.test('<input/type=image/src=//evil>') && ATTR_RE.test('<a href="x">'));
   ok('result area wraps long text', /\.result\s*\{[^}]*overflow-wrap\s*:\s*anywhere/.test(html));
+  ok('input keeps a visible focus outline', /input\[type=text\]:focus-visible\{[^}]*outline\s*:\s*2px/.test(html) && /outline-offset\s*:\s*2px/.test(html));
+  ok('target status has an accessible name', /id="target"[^>]*aria-labelledby="targetlabel"/.test(html) && /id="targetlabel"/.test(html));
   const live = (id) => new RegExp('id="' + id + '"[^>]*(?:role="status"[^>]*aria-live="polite"|aria-live="polite"[^>]*role="status")').test(html);
   ok('target/hint/result are live status regions', live('target') && live('hintbox') && live('result'));
   const allIds = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
