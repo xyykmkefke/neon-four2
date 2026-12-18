@@ -1,5 +1,7 @@
 # NEON FOUR2 · 霓虹四二
 
+> **已封存（2026-12-18）**：本仓库不再维护、不接受功能改动；内容保留供查阅与复用。封存原因与复用提示见 [STATUS.md](STATUS.md)；解封须先在工作区 `TODO.md` 封存登记表登记原因。
+
 > Use **exactly four `2`s** to build the number on screen. Single file, zero dependencies, zero network calls.
 > 用**恰好四个 `2`** 造出屏幕上的目标数。单文件、零依赖、零网络请求。
 
